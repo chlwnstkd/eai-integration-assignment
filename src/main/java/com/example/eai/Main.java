@@ -1,9 +1,11 @@
 
 package com.example.eai;
 
-import com.example.eai.config.AppConfig;
+import com.example.eai.client.RecruitmentApiClient;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+
+import java.io.IOException;
 
 public class Main {
 
@@ -14,13 +16,40 @@ public class Main {
 
         log.info("EAI application started.");
 
-        AppConfig.getApplicantName();
-        AppConfig.getApplicantPhone();
-        AppConfig.getApplicantEmail();
-        AppConfig.getApiUsername();
-        AppConfig.getApiPassword();
+        try {
 
-        log.info("Required environment variables validated.");
-        log.info("Application configuration is ready.");
+            RecruitmentApiClient apiClient =
+                    new RecruitmentApiClient();
+
+            String response =
+                    apiClient.fetchConnectionInfo();
+
+            log.info("API call completed successfully.");
+
+            log.info("Response length: {} characters",
+                    response.length());
+
+        } catch (InterruptedException e) {
+
+            Thread.currentThread().interrupt();
+
+            log.error("API request was interrupted.");
+
+            System.exit(1);
+
+        } catch (IOException e) {
+
+            log.error("API communication failed. Type: {}",
+                    e.getClass().getSimpleName());
+
+            System.exit(1);
+
+        } catch (IllegalArgumentException |
+                 IllegalStateException e) {
+
+            log.error("Invalid or missing API configuration.");
+
+            System.exit(1);
+        }
     }
 }

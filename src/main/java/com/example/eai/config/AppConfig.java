@@ -26,6 +26,11 @@ public class AppConfig {
         return getRequiredEnv("EAI_API_PASSWORD");
     }
 
+    // 이번 단계에서 추가
+    public static String getApiUrl() {
+        return getRequiredEnv("EAI_API_URL");
+    }
+
     private static String getRequiredEnv(String key) {
 
         String value = System.getenv(key);
