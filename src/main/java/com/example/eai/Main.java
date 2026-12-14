@@ -1,15 +1,17 @@
 package com.example.eai;
 
 import com.example.eai.client.RecruitmentApiClient;
+import com.example.eai.config.AppConfig;
+import com.example.eai.crypto.AesDecryptor;
+import com.example.eai.crypto.ConnectionInfoDecryptor;
+import com.example.eai.model.ConnectionInfo;
 import com.example.eai.model.RecruitmentResponse;
 import com.example.eai.parser.RecruitmentResponseParser;
-import com.fasterxml.jackson.databind.JsonNode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
-import java.util.ArrayList;
-import java.util.List;
+import java.security.GeneralSecurityException;
 
 public class Main {
 
@@ -22,7 +24,7 @@ public class Main {
 
         try {
 
-            // 1. API 호출
+            // 1. 제공 API 호출
             RecruitmentApiClient apiClient =
                     new RecruitmentApiClient();
 
@@ -40,30 +42,63 @@ public class Main {
 
             log.info("JSON response parsed successfully.");
 
-            // 3. 지원자 식별키 존재 확인
-            log.info("Applicant key validated.");
+            // 3. AES 복호화 객체 생성
+            AesDecryptor aesDecryptor =
+                    new AesDecryptor(
+                            AppConfig.getApplicantPhone()
+                    );
 
-            // 4. 접속 정보의 필드 이름 확인
-            log.info("Order connection fields: {}",
-                    getFieldNames(response.orderConnection()));
+            log.info("AES-128 key initialized.");
 
-            log.info("Shipment connection fields: {}",
-                    getFieldNames(response.shipmentConnection()));
+            // 4. 접속 정보 복호화
+            ConnectionInfoDecryptor decryptor =
+                    new ConnectionInfoDecryptor(
+                            aesDecryptor
+                    );
 
-            log.info("FTP connection fields: {}",
-                    getFieldNames(response.ftpConnection()));
+            ConnectionInfo connectionInfo =
+                    decryptor.decrypt(response);
 
-            // 5. 샘플 데이터 확인
+            log.info("Order database info decrypted.");
+            log.info("Shipment database info decrypted.");
+            log.info("FTP connection info decrypted.");
+
+            // 5. 복호화 결과 검증
+            log.info("Order table validated: {}",
+                    "ORDER_TB".equals(
+                            connectionInfo.orderDatabase().table()
+                    ));
+
+            log.info("Shipment table validated: {}",
+                    "SHIPMENT_TB".equals(
+                            connectionInfo.shipmentDatabase().table()
+                    ));
+
+            log.info("Order URL is JDBC format: {}",
+                    connectionInfo.orderDatabase()
+                            .url().startsWith("jdbc:oracle:"));
+
+            log.info("Shipment URL is JDBC format: {}",
+                    connectionInfo.shipmentDatabase()
+                            .url().startsWith("jdbc:oracle:"));
+
             log.info("Sample data length: {} characters",
                     response.sampleData().length());
 
-            log.info("Recruitment response validation completed.");
+            log.info("Connection info decryption completed.");
 
         } catch (InterruptedException e) {
 
             Thread.currentThread().interrupt();
 
             log.error("API request was interrupted.");
+
+            System.exit(1);
+
+        } catch (GeneralSecurityException e) {
+
+            log.error("Connection info decryption failed: {}",
+                    e.getMessage());
 
             System.exit(1);
 
@@ -74,26 +109,12 @@ public class Main {
 
             System.exit(1);
 
-        } catch (IllegalArgumentException e) {
+        } catch (IllegalArgumentException |
+                 IllegalStateException e) {
 
-            log.error("Invalid recruitment data or configuration.");
-
-            System.exit(1);
-
-        } catch (IllegalStateException e) {
-
-            log.error("Missing or invalid application configuration.");
+            log.error("Invalid application configuration or data.");
 
             System.exit(1);
         }
-    }
-
-    private static List<String> getFieldNames(JsonNode node) {
-
-        List<String> fieldNames = new ArrayList<>();
-
-        node.fieldNames().forEachRemaining(fieldNames::add);
-
-        return fieldNames;
     }
 }
