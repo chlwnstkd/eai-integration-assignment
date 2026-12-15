@@ -2,6 +2,8 @@ package com.example.eai;
 
 import com.example.eai.bootstrap.ApplicationContext;
 import com.example.eai.bootstrap.ApplicationInitializer;
+import com.example.eai.database.DatabaseConnectionChecker;
+import com.example.eai.model.ConnectionInfo;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.xml.sax.SAXException;
@@ -11,6 +13,7 @@ import javax.xml.parsers.ParserConfigurationException;
 import java.io.IOException;
 import java.nio.charset.CharacterCodingException;
 import java.security.GeneralSecurityException;
+import java.sql.SQLException;
 
 public class Main {
 
@@ -30,7 +33,9 @@ public class Main {
             ApplicationContext context =
                     initializer.initialize();
 
-            // 2. 초기화 결과 확인
+            ConnectionInfo connectionInfo =
+                    context.connectionInfo();
+
             log.info("Order database configuration ready.");
             log.info("Shipment database configuration ready.");
             log.info("FTP configuration ready.");
@@ -40,9 +45,32 @@ public class Main {
 
             log.info("EAI application initialization successful.");
 
-            // TODO: Oracle JDBC connection
+            // 2. DB 연결 검사 객체 생성
+            DatabaseConnectionChecker databaseChecker =
+                    new DatabaseConnectionChecker();
+
+            // 3. 주문 DB 연결 및 SELECT 검증
+            long orderCount = databaseChecker.check(
+                    connectionInfo.orderDatabase(),
+                    connectionInfo.applicantKey()
+            );
+
+            // 4. 배송 DB 연결 및 SELECT 검증
+            long shipmentCount = databaseChecker.check(
+                    connectionInfo.shipmentDatabase(),
+                    connectionInfo.applicantKey()
+            );
+
+            // 5. 검증 결과 출력
+            log.info("Current order count: {}", orderCount);
+
+            log.info("Current shipment count: {}", shipmentCount);
+
+            log.info("All database connection checks completed.");
+
             // TODO: Order XML parsing
             // TODO: REST API server
+            // TODO: Order database insert
             // TODO: Receipt FTP upload
             // TODO: Shipment scheduler
 
@@ -50,7 +78,7 @@ public class Main {
 
             Thread.currentThread().interrupt();
 
-            log.error("Application initialization interrupted.");
+            log.error("Application execution interrupted.");
 
             System.exit(1);
 
@@ -88,10 +116,20 @@ public class Main {
 
             System.exit(1);
 
+        } catch (SQLException e) {
+
+            log.error(
+                    "Database operation failed. SQLState: {}, ErrorCode: {}",
+                    e.getSQLState(),
+                    e.getErrorCode()
+            );
+
+            System.exit(1);
+
         } catch (IOException e) {
 
             log.error(
-                    "Initialization I/O failed. Type: {}",
+                    "I/O operation failed. Type: {}",
                     e.getClass().getSimpleName()
             );
 
@@ -100,7 +138,7 @@ public class Main {
         } catch (IllegalArgumentException |
                  IllegalStateException e) {
 
-            log.error("Invalid initialization data or configuration.");
+            log.error("Invalid application data or configuration.");
 
             System.exit(1);
         }
