@@ -56,6 +56,14 @@ public class OrderRepository {
         ORDER BY ORDER_ID
         """;
 
+    private static final String UPDATE_STATUS_SQL = """
+        UPDATE ORDER_TB
+        SET STATUS = ?
+        WHERE ORDER_ID = ?
+          AND APPLICANT_KEY = ?
+          AND STATUS = ?
+        """;
+
     private final OracleConnectionFactory connectionFactory;
 
     private final String applicantKey;
@@ -82,6 +90,103 @@ public class OrderRepository {
 
         this.connectionFactory = connectionFactory;
         this.applicantKey = applicantKey;
+    }
+
+
+    public boolean updateStatus(
+            String orderId,
+            OrderStatus currentStatus,
+            OrderStatus nextStatus
+    ) throws SQLException {
+
+        if (orderId == null
+                || !orderId.matches("[A-Z][0-9]{3}")
+                || currentStatus == null
+                || nextStatus == null) {
+
+            throw new IllegalArgumentException(
+                    "Valid order status information is required."
+            );
+        }
+
+        boolean validTransition =
+                (currentStatus == OrderStatus.RECEIVED
+                        && nextStatus
+                        == OrderStatus.RECEIPT_UPLOADED)
+                        ||
+                        (currentStatus == OrderStatus.RECEIPT_UPLOADED
+                                && nextStatus == OrderStatus.SHIPPED);
+
+        if (!validTransition) {
+
+            throw new IllegalArgumentException(
+                    "Invalid order status transition."
+            );
+        }
+
+        try (Connection connection =
+                     connectionFactory.getConnection();
+
+             PreparedStatement statement =
+                     connection.prepareStatement(
+                             UPDATE_STATUS_SQL
+                     )) {
+
+            connection.setAutoCommit(false);
+
+            try {
+
+                statement.setString(1, nextStatus.name());
+                statement.setString(2, orderId);
+                statement.setString(3, applicantKey);
+                statement.setString(4, currentStatus.name());
+
+                statement.setQueryTimeout(15);
+
+                int affectedRows =
+                        statement.executeUpdate();
+
+                if (affectedRows != 1) {
+
+                    connection.rollback();
+
+                    log.warn(
+                            "Order status update rejected. OrderId: {}",
+                            orderId
+                    );
+
+                    return false;
+                }
+
+                connection.commit();
+
+                log.info(
+                        "Order status updated. OrderId: {}, {} -> {}",
+                        orderId,
+                        currentStatus,
+                        nextStatus
+                );
+
+                return true;
+
+            } catch (SQLException | RuntimeException e) {
+
+                try {
+
+                    connection.rollback();
+
+                } catch (SQLException rollbackError) {
+
+                    e.addSuppressed(rollbackError);
+
+                    log.error(
+                            "Order status rollback failed."
+                    );
+                }
+
+                throw e;
+            }
+        }
     }
 
     public List<Order> findByStatus(

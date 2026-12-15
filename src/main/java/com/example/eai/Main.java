@@ -3,17 +3,18 @@ package com.example.eai;
 import com.example.eai.api.OrderApiServer;
 import com.example.eai.bootstrap.ApplicationContext;
 import com.example.eai.bootstrap.ApplicationInitializer;
-import com.example.eai.database.DatabaseConnectionChecker;
-import com.example.eai.model.ConnectionInfo;
-import com.example.eai.model.OrderMappingResult;
-import com.example.eai.service.OrderService;
-import com.example.eai.database.OracleConnectionFactory;
-import com.example.eai.repository.OrderRepository;
 import com.example.eai.config.AppConfig;
-import com.example.eai.receipt.ReceiptFileGenerator;
-import com.example.eai.service.ReceiptService;
+import com.example.eai.database.DatabaseConnectionChecker;
+import com.example.eai.database.OracleConnectionFactory;
 import com.example.eai.ftp.FtpClientFactory;
 import com.example.eai.ftp.FtpConnectionChecker;
+import com.example.eai.ftp.FtpFileUploader;
+import com.example.eai.model.ConnectionInfo;
+import com.example.eai.model.OrderMappingResult;
+import com.example.eai.receipt.ReceiptFileGenerator;
+import com.example.eai.repository.OrderRepository;
+import com.example.eai.service.OrderService;
+import com.example.eai.service.ReceiptService;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -22,8 +23,8 @@ import org.xml.sax.SAXParseException;
 
 import javax.xml.parsers.ParserConfigurationException;
 import java.io.IOException;
-import java.nio.file.Path;
 import java.nio.charset.CharacterCodingException;
+import java.nio.file.Path;
 import java.security.GeneralSecurityException;
 import java.sql.SQLException;
 
@@ -48,7 +49,7 @@ public class Main {
             ConnectionInfo connectionInfo =
                     context.connectionInfo();
 
-            // 2. DB 연결 확인
+            // 2. DB 연결 및 데이터 개수 확인
             DatabaseConnectionChecker databaseChecker =
                     new DatabaseConnectionChecker();
 
@@ -62,11 +63,15 @@ public class Main {
                     connectionInfo.applicantKey()
             );
 
-            log.info("Current order count: {}",
-                    orderCount);
+            log.info(
+                    "Current order count: {}",
+                    orderCount
+            );
 
-            log.info("Current shipment count: {}",
-                    shipmentCount);
+            log.info(
+                    "Current shipment count: {}",
+                    shipmentCount
+            );
 
             // 3. 주문 Service 생성
             OrderService orderService =
@@ -84,52 +89,60 @@ public class Main {
                     sampleResult.failureCount()
             );
 
-            // 주문 DB 연결 Factory 생성
+            // 5. 주문 DB 연결 Factory 생성
             OracleConnectionFactory orderConnectionFactory =
                     new OracleConnectionFactory(
                             connectionInfo.orderDatabase()
                     );
 
-            // 주문 Repository 생성
+            // 6. 주문 Repository 생성
             OrderRepository orderRepository =
                     new OrderRepository(
                             orderConnectionFactory,
                             connectionInfo.applicantKey()
                     );
 
-            // 영수증 파일 생성 객체
+            // 7. 영수증 파일 생성 객체
             ReceiptFileGenerator receiptFileGenerator =
                     new ReceiptFileGenerator(
                             Path.of("receipts"),
                             AppConfig.getApplicantName()
                     );
 
-            // 영수증 업무 처리 서비스
-            ReceiptService receiptService =
-                    new ReceiptService(
-                            orderRepository,
-                            receiptFileGenerator
-                    );
-
-            // 기존 주문의 영수증 파일 생성
-            receiptService.generatePendingReceipts();
-
-            // FTP 연결 Factory 생성
+            // 8. FTP 연결 Factory 생성
             FtpClientFactory ftpClientFactory =
                     new FtpClientFactory(
                             connectionInfo.ftp()
                     );
 
-            // FTP 연결 검사 객체 생성
+            // 9. FTP 연결 및 목록 조회 검사
             FtpConnectionChecker ftpChecker =
                     new FtpConnectionChecker(
                             ftpClientFactory
                     );
 
-            // FTP 서버 접속 및 목록 조회
             ftpChecker.check();
 
-            // REST API 서버 생성
+            // 10. FTP 파일 업로드 객체 생성
+            FtpFileUploader ftpFileUploader =
+                    new FtpFileUploader(
+                            ftpClientFactory
+                    );
+
+            // 11. 영수증 업무 처리 Service 생성
+            ReceiptService receiptService =
+                    new ReceiptService(
+                            orderRepository,
+                            receiptFileGenerator,
+                            ftpFileUploader
+                    );
+
+            // 12. 최초 FTP 업로드 검증
+            // 실제 주문 1건만 처리
+//            receiptService.processPendingReceipts(1);
+
+
+            // 13. REST API 서버 생성
             OrderApiServer apiServer =
                     new OrderApiServer(
                             8080,
@@ -137,7 +150,7 @@ public class Main {
                             orderRepository
                     );
 
-            // 6. 프로그램 종료 시 서버 정리
+            // 14. 프로그램 종료 시 서버 정리
             Runtime.getRuntime().addShutdownHook(
                     new Thread(
                             apiServer::close,
@@ -145,15 +158,15 @@ public class Main {
                     )
             );
 
-            // 7. REST API 서버 실행
+            // 15. REST API 서버 실행
             apiServer.start();
 
             log.info("EAI application is ready.");
 
-            // TODO: Order ID generation
-            // TODO: Order database insert
-            // TODO: Receipt FTP upload
+            // TODO: Automatic receipt processing scheduler
+            // TODO: Shipment database integration
             // TODO: Shipment scheduler
+            // TODO: Integration monitoring
 
         } catch (InterruptedException e) {
 
