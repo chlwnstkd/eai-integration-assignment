@@ -5,19 +5,24 @@ import com.example.eai.model.FtpUploadResult;
 import com.example.eai.model.Order;
 import com.example.eai.model.OrderStatus;
 import com.example.eai.model.ReceiptProcessingResult;
+import com.example.eai.model.ReceiptTransferHistory;
+import com.example.eai.model.ReceiptTransferStatus;
 import com.example.eai.receipt.ReceiptFileGenerator;
 import com.example.eai.repository.OrderRepository;
+import com.example.eai.repository.ReceiptHistoryRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.nio.file.Path;
 import java.sql.SQLException;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 
 public class ReceiptService {
 
@@ -32,12 +37,15 @@ public class ReceiptService {
 
     private final FtpFileUploader ftpFileUploader;
 
+    private final ReceiptHistoryRepository historyRepository;
+
     private final OrderStatusService orderStatusService;
 
     public ReceiptService(
             OrderRepository orderRepository,
             ReceiptFileGenerator fileGenerator,
-            FtpFileUploader ftpFileUploader
+            FtpFileUploader ftpFileUploader,
+            ReceiptHistoryRepository historyRepository
     ) {
 
         this.orderRepository =
@@ -48,6 +56,9 @@ public class ReceiptService {
 
         this.ftpFileUploader =
                 Objects.requireNonNull(ftpFileUploader);
+
+        this.historyRepository =
+                Objects.requireNonNull(historyRepository);
 
         this.orderStatusService =
                 new OrderStatusService(orderRepository);
@@ -67,14 +78,60 @@ public class ReceiptService {
         List<Order> pendingOrders =
                 findPendingOrders();
 
+        List<Order> eligibleOrders =
+                new ArrayList<>();
+
+        int heldCount = 0;
+
+        for (Order order : pendingOrders) {
+
+            try {
+
+                Optional<ReceiptTransferHistory> history =
+                        historyRepository.findByOrderId(
+                                order.orderId()
+                        );
+
+                if (history.isPresent()
+                        && history.get()
+                        .status()
+                        .requiresReview()) {
+
+                    heldCount++;
+
+                    log.warn(
+                            "Receipt transfer held. OrderId: {}, TransferStatus: {}, Reason: {}",
+                            order.orderId(),
+                            history.get().status(),
+                            history.get().reasonCode()
+                    );
+
+                    continue;
+                }
+
+                eligibleOrders.add(order);
+
+            } catch (IOException | RuntimeException e) {
+
+                heldCount++;
+
+                log.error(
+                        "Receipt history unavailable. OrderId: {}, Type: {}",
+                        order.orderId(),
+                        e.getClass().getSimpleName()
+                );
+            }
+        }
+
         List<Order> orders =
-                pendingOrders.stream()
+                eligibleOrders.stream()
                         .limit(maxCount)
                         .toList();
 
         log.info(
-                "Receipt processing started. Pending: {}, Target: {}",
+                "Receipt processing started. Pending: {}, Held: {}, Target: {}",
                 pendingOrders.size(),
+                heldCount,
                 orders.size()
         );
 
@@ -84,36 +141,106 @@ public class ReceiptService {
 
         for (Order order : orders) {
 
-            String stage = "FILE_GENERATION";
+            String stage = "HISTORY_READ";
 
             try {
 
-                Path receiptFile =
-                        fileGenerator.generate(order);
-
-                log.info(
-                        "Receipt file ready. OrderId: {}",
-                        order.orderId()
-                );
-
-                stage = "FTP_UPLOAD";
-
-                FtpUploadResult uploadResult =
-                        ftpFileUploader.upload(
-                                receiptFile
+                Optional<ReceiptTransferHistory> history =
+                        historyRepository.findByOrderId(
+                                order.orderId()
                         );
 
-                if (uploadResult
-                        == FtpUploadResult.ALREADY_EXISTS) {
+                if (history.isPresent()
+                        && history.get()
+                        .status()
+                        .requiresReview()) {
 
                     skippedCount++;
 
-                    log.warn(
-                            "Receipt upload skipped. OrderId: {}, Reason: FILE_ALREADY_EXISTS",
+                    continue;
+                }
+
+                boolean transferConfirmed =
+                        history.isPresent()
+                                && history.get()
+                                .status()
+                                .isTransferConfirmed();
+
+                if (transferConfirmed) {
+
+                    log.info(
+                            "Confirmed receipt transfer reused. OrderId: {}",
                             order.orderId()
                     );
 
-                    continue;
+                } else {
+
+                    stage = "FILE_GENERATION";
+
+                    Path receiptFile =
+                            fileGenerator.generate(order);
+
+                    stage = "HISTORY_PREPARE";
+
+                    saveHistory(
+                            order.orderId(),
+                            ReceiptTransferStatus.IN_PROGRESS,
+                            "FTP_TRANSFER_STARTED"
+                    );
+
+                    stage = "FTP_UPLOAD";
+
+                    try {
+
+                        FtpUploadResult uploadResult =
+                                ftpFileUploader.upload(
+                                        receiptFile
+                                );
+
+                        if (uploadResult
+                                == FtpUploadResult.ALREADY_EXISTS) {
+
+                            saveHistory(
+                                    order.orderId(),
+                                    ReceiptTransferStatus.UNCERTAIN,
+                                    "REMOTE_FILE_ALREADY_EXISTS"
+                            );
+
+                            skippedCount++;
+
+                            log.warn(
+                                    "Receipt transfer requires review. OrderId: {}",
+                                    order.orderId()
+                            );
+
+                            continue;
+                        }
+
+                        if (uploadResult
+                                != FtpUploadResult.UPLOADED) {
+
+                            throw new IOException(
+                                    "Unexpected FTP upload result."
+                            );
+                        }
+
+                        stage = "HISTORY_CONFIRM";
+
+                        saveHistory(
+                                order.orderId(),
+                                ReceiptTransferStatus.CONFIRMED,
+                                "FTP_UPLOAD_VERIFIED"
+                        );
+
+                    } catch (IOException | RuntimeException e) {
+
+                        markUncertainSafely(
+                                order.orderId(),
+                                e
+                        );
+
+                        throw e;
+                    }
                 }
 
                 stage = "STATUS_UPDATE";
@@ -133,8 +260,16 @@ public class ReceiptService {
                             order.orderId()
                     );
 
-                    break;
+                    continue;
                 }
+
+                stage = "HISTORY_COMPLETE";
+
+                saveHistory(
+                        order.orderId(),
+                        ReceiptTransferStatus.COMPLETED,
+                        "ORDER_STATUS_UPDATED"
+                );
 
                 successCount++;
 
@@ -155,8 +290,6 @@ public class ReceiptService {
                         e.getErrorCode()
                 );
 
-                break;
-
             } catch (IOException | RuntimeException e) {
 
                 failureCount++;
@@ -167,11 +300,6 @@ public class ReceiptService {
                         stage,
                         e.getClass().getSimpleName()
                 );
-
-                if (!"FILE_GENERATION".equals(stage)) {
-
-                    break;
-                }
             }
         }
 
@@ -191,15 +319,65 @@ public class ReceiptService {
                 );
 
         log.info(
-                "Receipt processing completed. Target: {}, Success: {}, Failure: {}, Skipped: {}, NotProcessed: {}",
+                "Receipt processing completed. Target: {}, Success: {}, Failure: {}, Skipped: {}, NotProcessed: {}, Held: {}",
                 result.targetCount(),
                 result.successCount(),
                 result.failureCount(),
                 result.skippedCount(),
-                result.notProcessedCount()
+                result.notProcessedCount(),
+                heldCount
         );
 
         return result;
+    }
+
+    private void saveHistory(
+            String orderId,
+            ReceiptTransferStatus status,
+            String reasonCode
+    ) throws IOException {
+
+        historyRepository.save(
+                ReceiptTransferHistory.create(
+                        orderId,
+                        status,
+                        reasonCode
+                )
+        );
+    }
+
+    private void markUncertainSafely(
+            String orderId,
+            Exception originalError
+    ) {
+
+        try {
+
+            Optional<ReceiptTransferHistory> history =
+                    historyRepository.findByOrderId(
+                            orderId
+                    );
+
+            if (history.isPresent()
+                    && history.get().status()
+                    == ReceiptTransferStatus.IN_PROGRESS) {
+
+                saveHistory(
+                        orderId,
+                        ReceiptTransferStatus.UNCERTAIN,
+                        "FTP_RESULT_UNVERIFIED"
+                );
+            }
+
+        } catch (IOException | RuntimeException e) {
+
+            originalError.addSuppressed(e);
+
+            log.error(
+                    "Receipt uncertainty history update failed. OrderId: {}",
+                    orderId
+            );
+        }
     }
 
     private List<Order> findPendingOrders()
@@ -213,7 +391,10 @@ public class ReceiptService {
                         OrderStatus.RECEIVED
                 )) {
 
-            orders.put(order.orderId(), order);
+            orders.put(
+                    order.orderId(),
+                    order
+            );
         }
 
         for (Order order :
@@ -221,7 +402,10 @@ public class ReceiptService {
                         OrderStatus.SHIPMENT_SAVED
                 )) {
 
-            orders.put(order.orderId(), order);
+            orders.put(
+                    order.orderId(),
+                    order
+            );
         }
 
         return orders.values()

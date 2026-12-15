@@ -22,6 +22,7 @@ import com.example.eai.service.ReceiptService;
 import com.example.eai.service.ShipmentService;
 import com.example.eai.monitoring.IntegrationMetrics;
 import com.example.eai.monitoring.MonitorService;
+import com.example.eai.repository.ReceiptHistoryRepository;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -134,11 +135,18 @@ public class Main {
                     checkFtpConnection(ftpClientFactory);
 
             // 11. 업무 Service 생성
+            ReceiptHistoryRepository receiptHistoryRepository =
+                    new ReceiptHistoryRepository(
+                            Path.of("data", "receipt-history"),
+                            connectionInfo.applicantKey()
+                    );
+
             ReceiptService receiptService =
                     new ReceiptService(
                             orderRepository,
                             receiptFileGenerator,
-                            ftpFileUploader
+                            ftpFileUploader,
+                            receiptHistoryRepository
                     );
 
             ShipmentService shipmentService =
