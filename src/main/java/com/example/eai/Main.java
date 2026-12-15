@@ -9,6 +9,10 @@ import com.example.eai.model.OrderMappingResult;
 import com.example.eai.service.OrderService;
 import com.example.eai.database.OracleConnectionFactory;
 import com.example.eai.repository.OrderRepository;
+import com.example.eai.config.AppConfig;
+import com.example.eai.receipt.ReceiptFileGenerator;
+import com.example.eai.service.ReceiptService;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.xml.sax.SAXException;
@@ -16,6 +20,7 @@ import org.xml.sax.SAXParseException;
 
 import javax.xml.parsers.ParserConfigurationException;
 import java.io.IOException;
+import java.nio.file.Path;
 import java.nio.charset.CharacterCodingException;
 import java.security.GeneralSecurityException;
 import java.sql.SQLException;
@@ -89,6 +94,23 @@ public class Main {
                             orderConnectionFactory,
                             connectionInfo.applicantKey()
                     );
+
+            // 영수증 파일 생성 객체
+            ReceiptFileGenerator receiptFileGenerator =
+                    new ReceiptFileGenerator(
+                            Path.of("receipts"),
+                            AppConfig.getApplicantName()
+                    );
+
+            // 영수증 업무 처리 서비스
+            ReceiptService receiptService =
+                    new ReceiptService(
+                            orderRepository,
+                            receiptFileGenerator
+                    );
+
+            // 기존 주문의 영수증 파일 생성
+            receiptService.generatePendingReceipts();
 
             // REST API 서버 생성
             OrderApiServer apiServer =
