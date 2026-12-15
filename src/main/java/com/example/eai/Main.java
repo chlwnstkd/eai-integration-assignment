@@ -12,6 +12,8 @@ import com.example.eai.repository.OrderRepository;
 import com.example.eai.config.AppConfig;
 import com.example.eai.receipt.ReceiptFileGenerator;
 import com.example.eai.service.ReceiptService;
+import com.example.eai.ftp.FtpClientFactory;
+import com.example.eai.ftp.FtpConnectionChecker;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -111,6 +113,21 @@ public class Main {
 
             // 기존 주문의 영수증 파일 생성
             receiptService.generatePendingReceipts();
+
+            // FTP 연결 Factory 생성
+            FtpClientFactory ftpClientFactory =
+                    new FtpClientFactory(
+                            connectionInfo.ftp()
+                    );
+
+            // FTP 연결 검사 객체 생성
+            FtpConnectionChecker ftpChecker =
+                    new FtpConnectionChecker(
+                            ftpClientFactory
+                    );
+
+            // FTP 서버 접속 및 목록 조회
+            ftpChecker.check();
 
             // REST API 서버 생성
             OrderApiServer apiServer =
