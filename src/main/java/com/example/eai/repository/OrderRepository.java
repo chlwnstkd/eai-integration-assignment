@@ -4,6 +4,7 @@ import com.example.eai.database.OracleConnectionFactory;
 import com.example.eai.model.Order;
 import com.example.eai.model.OrderData;
 import com.example.eai.util.OrderIdGenerator;
+import com.example.eai.model.OrderStatus;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -39,6 +40,22 @@ public class OrderRepository {
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """;
 
+    private static final String SELECT_BY_STATUS_SQL = """
+        SELECT ORDER_ID,
+               APPLICANT_KEY,
+               USER_ID,
+               ITEM_ID,
+               NAME,
+               ADDRESS,
+               ITEM_NAME,
+               PRICE,
+               STATUS
+        FROM ORDER_TB
+        WHERE APPLICANT_KEY = ?
+          AND STATUS = ?
+        ORDER BY ORDER_ID
+        """;
+
     private final OracleConnectionFactory connectionFactory;
 
     private final String applicantKey;
@@ -65,6 +82,65 @@ public class OrderRepository {
 
         this.connectionFactory = connectionFactory;
         this.applicantKey = applicantKey;
+    }
+
+    public List<Order> findByStatus(
+            OrderStatus status
+    ) throws SQLException {
+
+        if (status == null) {
+
+            throw new IllegalArgumentException(
+                    "Order status is required."
+            );
+        }
+
+        List<Order> orders = new ArrayList<>();
+
+        try (Connection connection =
+                     connectionFactory.getConnection();
+
+             PreparedStatement statement =
+                     connection.prepareStatement(
+                             SELECT_BY_STATUS_SQL
+                     )) {
+
+            statement.setString(1, applicantKey);
+            statement.setString(2, status.name());
+
+            statement.setQueryTimeout(15);
+
+            try (ResultSet resultSet =
+                         statement.executeQuery()) {
+
+                while (resultSet.next()) {
+
+                    Order order = new Order(
+                            resultSet.getString("ORDER_ID"),
+                            resultSet.getString("APPLICANT_KEY"),
+                            resultSet.getString("USER_ID"),
+                            resultSet.getString("ITEM_ID"),
+                            resultSet.getString("NAME"),
+                            resultSet.getString("ADDRESS"),
+                            resultSet.getString("ITEM_NAME"),
+                            resultSet.getString("PRICE"),
+                            OrderStatus.valueOf(
+                                    resultSet.getString("STATUS")
+                            )
+                    );
+
+                    orders.add(order);
+                }
+            }
+        }
+
+        log.info(
+                "Orders selected. Status: {}, Count: {}",
+                status,
+                orders.size()
+        );
+
+        return List.copyOf(orders);
     }
 
     public synchronized List<Order> saveAll(
