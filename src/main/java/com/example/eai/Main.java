@@ -4,14 +4,22 @@ import com.example.eai.client.RecruitmentApiClient;
 import com.example.eai.config.AppConfig;
 import com.example.eai.crypto.AesDecryptor;
 import com.example.eai.crypto.ConnectionInfoDecryptor;
+import com.example.eai.decoder.SampleDataDecoder;
 import com.example.eai.model.ConnectionInfo;
 import com.example.eai.model.RecruitmentResponse;
 import com.example.eai.parser.RecruitmentResponseParser;
+import com.example.eai.parser.XmlNormalizer;
+import com.example.eai.parser.XmlStructureInspector;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.xml.sax.SAXException;
+import org.xml.sax.SAXParseException;
 
+import javax.xml.parsers.ParserConfigurationException;
 import java.io.IOException;
+import java.nio.charset.CharacterCodingException;
 import java.security.GeneralSecurityException;
+import java.util.Map;
 
 public class Main {
 
@@ -42,7 +50,7 @@ public class Main {
 
             log.info("JSON response parsed successfully.");
 
-            // 3. AES 복호화 객체 생성
+            // 3. AES 비밀키 생성
             AesDecryptor aesDecryptor =
                     new AesDecryptor(
                             AppConfig.getApplicantPhone()
@@ -63,7 +71,7 @@ public class Main {
             log.info("Shipment database info decrypted.");
             log.info("FTP connection info decrypted.");
 
-            // 5. 복호화 결과 검증
+            // 5. 접속 정보 검증
             log.info("Order table validated: {}",
                     "ORDER_TB".equals(
                             connectionInfo.orderDatabase().table()
@@ -82,10 +90,49 @@ public class Main {
                     connectionInfo.shipmentDatabase()
                             .url().startsWith("jdbc:oracle:"));
 
-            log.info("Sample data length: {} characters",
+            log.info("Connection info decryption completed.");
+
+            // 6. Base64 및 EUC-KR 디코딩
+            SampleDataDecoder decoder =
+                    new SampleDataDecoder();
+
+            String sampleXml =
+                    decoder.decode(response.sampleData());
+
+            log.info("Sample XML decoded successfully.");
+
+            log.info("Encoded sample length: {}",
                     response.sampleData().length());
 
-            log.info("Connection info decryption completed.");
+            log.info("Decoded XML length: {}",
+                    sampleXml.length());
+
+            // 7. XML 조각 정규화
+            XmlNormalizer normalizer =
+                    new XmlNormalizer();
+
+            String normalizedXml =
+                    normalizer.normalize(sampleXml);
+
+            log.info("Sample XML normalized successfully.");
+
+            // 8. XML 구조 분석
+            XmlStructureInspector inspector =
+                    new XmlStructureInspector();
+
+            Map<String, Integer> structure =
+                    inspector.inspect(normalizedXml);
+
+            log.info("Sample XML structure:");
+
+            structure.forEach(
+                    (path, count) ->
+                            log.info("{} -> count: {}",
+                                    path,
+                                    count)
+            );
+
+            log.info("Sample XML analysis completed.");
 
         } catch (InterruptedException e) {
 
@@ -102,9 +149,39 @@ public class Main {
 
             System.exit(1);
 
+        } catch (CharacterCodingException e) {
+
+            log.error("Sample data character decoding failed.");
+
+            System.exit(1);
+
+        } catch (ParserConfigurationException e) {
+
+            log.error("XML parser configuration failed.");
+
+            System.exit(1);
+
+        } catch (SAXParseException e) {
+
+            log.error("Sample XML parsing failed.");
+
+            log.error("Error line: {}",
+                    e.getLineNumber());
+
+            log.error("Error column: {}",
+                    e.getColumnNumber());
+
+            System.exit(1);
+
+        } catch (SAXException e) {
+
+            log.error("XML processing failed.");
+
+            System.exit(1);
+
         } catch (IOException e) {
 
-            log.error("API or JSON processing failed. Type: {}",
+            log.error("API or data processing failed. Type: {}",
                     e.getClass().getSimpleName());
 
             System.exit(1);
