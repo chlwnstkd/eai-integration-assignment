@@ -3,6 +3,7 @@ package com.example.eai.api;
 import com.example.eai.service.OrderService;
 import com.example.eai.repository.OrderRepository;
 import com.example.eai.monitoring.IntegrationMetrics;
+import com.example.eai.monitoring.MonitoringResponse;
 import com.sun.net.httpserver.HttpServer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -12,17 +13,19 @@ import java.net.InetSocketAddress;
 import java.util.Objects;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.function.Supplier;
 
 public class OrderApiServer implements AutoCloseable {
 
     private static final Logger log =
-            LoggerFactory.getLogger(OrderApiServer.class);
+            LoggerFactory.getLogger(
+                    OrderApiServer.class
+            );
 
     private final HttpServer server;
 
     private final ExecutorService executor;
 
-    // 1. 기존 매핑 전용 테스트 생성자
     public OrderApiServer(
             int port,
             OrderService orderService
@@ -32,11 +35,11 @@ public class OrderApiServer implements AutoCloseable {
                 port,
                 orderService,
                 null,
-                new IntegrationMetrics()
+                new IntegrationMetrics(),
+                null
         );
     }
 
-    // 2. 기존 주문 DB 연계 생성자
     public OrderApiServer(
             int port,
             OrderService orderService,
@@ -47,16 +50,33 @@ public class OrderApiServer implements AutoCloseable {
                 port,
                 orderService,
                 orderRepository,
-                new IntegrationMetrics()
+                new IntegrationMetrics(),
+                null
         );
     }
 
-    // 3. 모니터링 통계 연계 생성자
     public OrderApiServer(
             int port,
             OrderService orderService,
             OrderRepository orderRepository,
             IntegrationMetrics metrics
+    ) throws IOException {
+
+        this(
+                port,
+                orderService,
+                orderRepository,
+                metrics,
+                null
+        );
+    }
+
+    public OrderApiServer(
+            int port,
+            OrderService orderService,
+            OrderRepository orderRepository,
+            IntegrationMetrics metrics,
+            Supplier<MonitoringResponse> monitorSupplier
     ) throws IOException {
 
         Objects.requireNonNull(orderService);
@@ -79,7 +99,23 @@ public class OrderApiServer implements AutoCloseable {
                 )
         );
 
-        executor = Executors.newFixedThreadPool(4);
+        server.createContext(
+                "/api/health",
+                new HealthHandler()
+        );
+
+        if (monitorSupplier != null) {
+
+            server.createContext(
+                    "/api/monitoring",
+                    new MonitoringHandler(
+                            monitorSupplier
+                    )
+            );
+        }
+
+        executor =
+                Executors.newFixedThreadPool(4);
 
         server.setExecutor(executor);
     }

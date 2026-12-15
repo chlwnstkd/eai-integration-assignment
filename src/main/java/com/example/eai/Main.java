@@ -21,6 +21,7 @@ import com.example.eai.service.OrderService;
 import com.example.eai.service.ReceiptService;
 import com.example.eai.service.ShipmentService;
 import com.example.eai.monitoring.IntegrationMetrics;
+import com.example.eai.monitoring.MonitorService;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -146,6 +147,7 @@ public class Main {
                             shipmentRepository
                     );
 
+
             // 12. Scheduler 생성
             ReceiptScheduler receiptScheduler =
                     new ReceiptScheduler(
@@ -165,6 +167,15 @@ public class Main {
                             metrics
                     );
 
+            MonitorService monitorService =
+                    new MonitorService(
+                            orderRepository,
+                            connectionInfo,
+                            metrics,
+                            receiptScheduler::isRunning,
+                            shipmentScheduler::isRunning
+                    );
+
             OrderApiServer apiServer = null;
 
             try {
@@ -174,7 +185,8 @@ public class Main {
                         schedulerConfig.apiPort(),
                         orderService,
                         orderRepository,
-                        metrics
+                        metrics,
+                        monitorService::getMonitoringStatus
                 );
 
                 OrderApiServer runningApiServer =

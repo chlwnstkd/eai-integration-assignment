@@ -14,6 +14,8 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.LinkedHashMap;
 
 public class OrderRepository {
 
@@ -39,6 +41,13 @@ public class OrderRepository {
                 STATUS
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """;
+
+    private static final String COUNT_BY_STATUS_SQL = """
+        SELECT STATUS, COUNT(*) AS ORDER_COUNT
+        FROM ORDER_TB
+        WHERE APPLICANT_KEY = ?
+        GROUP BY STATUS
+        """;
 
     private static final String SELECT_BY_STATUS_SQL = """
         SELECT ORDER_ID,
@@ -418,5 +427,78 @@ public class OrderRepository {
         statement.setString(7, order.itemName());
         statement.setString(8, order.price());
         statement.setString(9, order.status().name());
+    }
+    public Map<String, Long> countByStatus()
+            throws SQLException {
+
+        Map<String, Long> counts =
+                new LinkedHashMap<>();
+
+        for (OrderStatus status : OrderStatus.values()) {
+
+            counts.put(
+                    status.name(),
+                    0L
+            );
+        }
+
+        try (Connection connection =
+                     connectionFactory.getConnection();
+
+             PreparedStatement statement =
+                     connection.prepareStatement(
+                             COUNT_BY_STATUS_SQL
+                     )) {
+
+            statement.setString(
+                    1,
+                    applicantKey
+            );
+
+            statement.setQueryTimeout(15);
+
+            try (ResultSet resultSet =
+                         statement.executeQuery()) {
+
+                while (resultSet.next()) {
+
+                    String status =
+                            resultSet.getString("STATUS");
+
+                    long count =
+                            resultSet.getLong("ORDER_COUNT");
+
+                    String statusKey;
+
+                    if (status == null) {
+
+                        statusKey = "UNKNOWN";
+
+                    } else {
+
+                        try {
+
+                            statusKey =
+                                    OrderStatus.valueOf(status)
+                                            .name();
+
+                        } catch (IllegalArgumentException e) {
+
+                            statusKey = "UNKNOWN";
+                        }
+                    }
+
+                    counts.merge(
+                            statusKey,
+                            count,
+                            Long::sum
+                    );
+                }
+            }
+        }
+
+        return java.util.Collections.unmodifiableMap(
+                counts
+        );
     }
 }
