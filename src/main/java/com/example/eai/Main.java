@@ -3,9 +3,15 @@ package com.example.eai;
 import com.example.eai.bootstrap.ApplicationContext;
 import com.example.eai.bootstrap.ApplicationInitializer;
 import com.example.eai.database.DatabaseConnectionChecker;
+import com.example.eai.mapper.OrderMapper;
 import com.example.eai.model.ConnectionInfo;
+import com.example.eai.model.CustomerInfo;
+import com.example.eai.model.ItemInfo;
+import com.example.eai.model.OrderData;
+import com.example.eai.parser.OrderXmlParser;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.w3c.dom.Document;
 import org.xml.sax.SAXException;
 import org.xml.sax.SAXParseException;
 
@@ -14,6 +20,7 @@ import java.io.IOException;
 import java.nio.charset.CharacterCodingException;
 import java.security.GeneralSecurityException;
 import java.sql.SQLException;
+import java.util.List;
 
 public class Main {
 
@@ -36,40 +43,69 @@ public class Main {
             ConnectionInfo connectionInfo =
                     context.connectionInfo();
 
-            log.info("Order database configuration ready.");
-            log.info("Shipment database configuration ready.");
-            log.info("FTP configuration ready.");
-
-            log.info("Normalized sample XML length: {}",
-                    context.sampleXml().length());
-
             log.info("EAI application initialization successful.");
 
-            // 2. DB 연결 검사 객체 생성
+            // 2. DB 연결 및 조회 검사
             DatabaseConnectionChecker databaseChecker =
                     new DatabaseConnectionChecker();
 
-            // 3. 주문 DB 연결 및 SELECT 검증
             long orderCount = databaseChecker.check(
                     connectionInfo.orderDatabase(),
                     connectionInfo.applicantKey()
             );
 
-            // 4. 배송 DB 연결 및 SELECT 검증
             long shipmentCount = databaseChecker.check(
                     connectionInfo.shipmentDatabase(),
                     connectionInfo.applicantKey()
             );
 
-            // 5. 검증 결과 출력
             log.info("Current order count: {}", orderCount);
 
             log.info("Current shipment count: {}", shipmentCount);
 
-            log.info("All database connection checks completed.");
+            // 3. XML 문서 파싱
+            OrderXmlParser orderXmlParser =
+                    new OrderXmlParser();
 
-            // TODO: Order XML parsing
+            Document document =
+                    orderXmlParser.parse(
+                            context.sampleXml()
+                    );
+
+            // 4. 고객 및 상품 데이터 추출
+            List<CustomerInfo> customers =
+                    orderXmlParser.parseCustomers(document);
+
+            List<ItemInfo> items =
+                    orderXmlParser.parseItems(document);
+
+            log.info("Parsed customer count: {}",
+                    customers.size());
+
+            log.info("Parsed item count: {}",
+                    items.size());
+
+            // 5. 주문 데이터 매핑
+            OrderMapper orderMapper =
+                    new OrderMapper();
+
+            List<OrderData> orders =
+                    orderMapper.map(customers, items);
+
+            log.info("Mapped order count: {}",
+                    orders.size());
+
+            // 6. 매핑 결과 검증
+            if (orders.size() != items.size()) {
+                throw new IllegalStateException(
+                        "Order mapping count mismatch."
+                );
+            }
+
+            log.info("Order data mapping completed.");
+
             // TODO: REST API server
+            // TODO: Order ID generation
             // TODO: Order database insert
             // TODO: Receipt FTP upload
             // TODO: Shipment scheduler
@@ -138,7 +174,8 @@ public class Main {
         } catch (IllegalArgumentException |
                  IllegalStateException e) {
 
-            log.error("Invalid application data or configuration.");
+            log.error("Data validation failed: {}",
+                    e.getMessage());
 
             System.exit(1);
         }
