@@ -4,6 +4,7 @@ import com.example.eai.ftp.FtpFileUploader;
 import com.example.eai.model.FtpUploadResult;
 import com.example.eai.model.Order;
 import com.example.eai.model.OrderStatus;
+import com.example.eai.model.ReceiptProcessingResult;
 import com.example.eai.receipt.ReceiptFileGenerator;
 import com.example.eai.repository.OrderRepository;
 import org.slf4j.Logger;
@@ -44,9 +45,9 @@ public class ReceiptService {
                 Objects.requireNonNull(ftpFileUploader);
     }
 
-    public synchronized void processPendingReceipts(
-            int maxCount
-    ) throws SQLException {
+    public synchronized ReceiptProcessingResult
+    processPendingReceipts(int maxCount)
+            throws SQLException {
 
         if (maxCount < 1) {
 
@@ -55,13 +56,11 @@ public class ReceiptService {
             );
         }
 
-        // 1. 영수증 전송 대기 주문 조회
         List<Order> pendingOrders =
                 orderRepository.findByStatus(
                         OrderStatus.RECEIVED
                 );
 
-        // 2. 이번 실행에서 처리할 주문 제한
         List<Order> orders =
                 pendingOrders.stream()
                         .limit(maxCount)
@@ -83,7 +82,7 @@ public class ReceiptService {
 
             try {
 
-                // 3. 영수증 파일 생성 또는 재사용
+                // 1. 로컬 영수증 파일 생성
                 Path receiptFile =
                         fileGenerator.generate(order);
 
@@ -92,7 +91,7 @@ public class ReceiptService {
                         order.orderId()
                 );
 
-                // 4. FTP 신규 업로드
+                // 2. FTP 업로드
                 stage = "FTP_UPLOAD";
 
                 FtpUploadResult uploadResult =
@@ -100,20 +99,21 @@ public class ReceiptService {
                                 receiptFile
                         );
 
+                // 기존 파일은 임의로 성공 처리하지 않음
                 if (uploadResult
                         == FtpUploadResult.ALREADY_EXISTS) {
 
                     skippedCount++;
 
                     log.warn(
-                            "Receipt upload skipped. OrderId: {}, Reason: ALREADY_EXISTS",
+                            "Receipt upload skipped. OrderId: {}, Reason: FILE_ALREADY_EXISTS",
                             order.orderId()
                     );
 
                     continue;
                 }
 
-                // 5. FTP 성공 이후 DB 상태 변경
+                // 3. 주문 상태 변경
                 stage = "STATUS_UPDATE";
 
                 boolean updated =
@@ -128,7 +128,7 @@ public class ReceiptService {
                     failureCount++;
 
                     log.error(
-                            "Receipt uploaded but status update not confirmed. OrderId: {}",
+                            "Receipt status update not confirmed. OrderId: {}",
                             order.orderId()
                     );
 
@@ -142,9 +142,21 @@ public class ReceiptService {
                         order.orderId()
                 );
 
-            } catch (IOException |
-                     SQLException |
-                     RuntimeException e) {
+            } catch (SQLException e) {
+
+                failureCount++;
+
+                log.error(
+                        "Receipt database failure. OrderId: {}, Stage: {}, SQLState: {}, ErrorCode: {}",
+                        order.orderId(),
+                        stage,
+                        e.getSQLState(),
+                        e.getErrorCode()
+                );
+
+                break;
+
+            } catch (IOException | RuntimeException e) {
 
                 failureCount++;
 
@@ -155,16 +167,6 @@ public class ReceiptService {
                         e.getClass().getSimpleName()
                 );
 
-                if (e instanceof IOException) {
-
-                    log.error(
-                            "Receipt I/O failure detail: {}",
-                            e.getMessage()
-                    );
-                }
-
-                // 외부 시스템의 결과가 불확실하면
-                // 추가 전송을 중단한다.
                 if (!"FILE_GENERATION".equals(stage)) {
 
                     break;
@@ -178,13 +180,24 @@ public class ReceiptService {
                         - failureCount
                         - skippedCount;
 
+        ReceiptProcessingResult result =
+                new ReceiptProcessingResult(
+                        orders.size(),
+                        successCount,
+                        failureCount,
+                        skippedCount,
+                        notProcessedCount
+                );
+
         log.info(
                 "Receipt processing completed. Target: {}, Success: {}, Failure: {}, Skipped: {}, NotProcessed: {}",
-                orders.size(),
-                successCount,
-                failureCount,
-                skippedCount,
-                notProcessedCount
+                result.targetCount(),
+                result.successCount(),
+                result.failureCount(),
+                result.skippedCount(),
+                result.notProcessedCount()
         );
+
+        return result;
     }
 }

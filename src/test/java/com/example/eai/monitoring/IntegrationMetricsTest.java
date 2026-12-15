@@ -470,4 +470,33 @@ class IntegrationMetricsTest {
             executor.shutdownNow();
         }
     }
+    @Test
+    void recordReceiptProcessingResult() {
+
+        com.example.eai.model.ReceiptProcessingResult result =
+                new com.example.eai.model.ReceiptProcessingResult(
+                        10, 2, 1, 1, 6
+                );
+
+        metrics.recordExecution(
+                IntegrationType.RECEIPT,
+                result.successCount(),
+                result.failureCount(),
+                (long) result.skippedCount()
+                        + result.notProcessedCount(),
+                500
+        );
+
+        MetricsSnapshot snapshot =
+                metrics.snapshot(
+                        IntegrationType.RECEIPT
+                );
+
+        assertEquals(1, snapshot.executionCount());
+        assertEquals(2, snapshot.successCount());
+        assertEquals(1, snapshot.failureCount());
+        assertEquals(7, snapshot.skippedCount());
+        assertEquals(3, snapshot.processedCount());
+        assertEquals(500, snapshot.lastDurationMillis());
+    }
 }

@@ -5,6 +5,9 @@ import com.example.eai.model.OrderMappingResult;
 import com.example.eai.service.OrderService;
 import com.example.eai.model.Order;
 import com.example.eai.repository.OrderRepository;
+import com.example.eai.monitoring.IntegrationMetrics;
+import com.example.eai.monitoring.IntegrationType;
+
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpExchange;
@@ -26,6 +29,8 @@ import java.sql.SQLException;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
+import java.util.concurrent.TimeUnit;
 
 public class OrderHandler implements HttpHandler {
 
@@ -39,12 +44,20 @@ public class OrderHandler implements HttpHandler {
 
     private final OrderRepository orderRepository;
 
+    private final IntegrationMetrics metrics;
+
     private final ObjectMapper objectMapper =
             new ObjectMapper();
 
-    public OrderHandler(OrderService orderService) {
+    public OrderHandler(
+            OrderService orderService
+    ) {
 
-        this(orderService, null);
+        this(
+                orderService,
+                null,
+                new IntegrationMetrics()
+        );
     }
 
     public OrderHandler(
@@ -52,13 +65,33 @@ public class OrderHandler implements HttpHandler {
             OrderRepository orderRepository
     ) {
 
-        this.orderService = orderService;
+        this(
+                orderService,
+                orderRepository,
+                new IntegrationMetrics()
+        );
+    }
+
+    public OrderHandler(
+            OrderService orderService,
+            OrderRepository orderRepository,
+            IntegrationMetrics metrics
+    ) {
+
+        this.orderService =
+                Objects.requireNonNull(orderService);
+
         this.orderRepository = orderRepository;
+
+        this.metrics =
+                Objects.requireNonNull(metrics);
     }
 
     @Override
     public void handle(HttpExchange exchange)
             throws IOException {
+
+        long startTime = System.nanoTime();
 
         try (exchange) {
 
@@ -212,6 +245,11 @@ public class OrderHandler implements HttpHandler {
 
                 } catch (SQLException | RuntimeException e) {
 
+                    metrics.recordExecutionFailure(
+                            IntegrationType.ORDER,
+                            elapsedMillis(startTime)
+                    );
+
                     log.error(
                             "Order database save failed. Type: {}",
                             e.getClass().getSimpleName()
@@ -228,6 +266,17 @@ public class OrderHandler implements HttpHandler {
 
                     return;
                 }
+            }
+
+            if (orderRepository != null) {
+
+                metrics.recordExecution(
+                        IntegrationType.ORDER,
+                        savedOrders.size(),
+                        result.failureCount(),
+                        0,
+                        elapsedMillis(startTime)
+                );
             }
 
             // 8. API 응답 객체 생성
@@ -329,5 +378,11 @@ public class OrderHandler implements HttpHandler {
 
             output.write(responseBytes);
         }
+    }
+    private long elapsedMillis(long startTime) {
+
+        return TimeUnit.NANOSECONDS.toMillis(
+                System.nanoTime() - startTime
+        );
     }
 }

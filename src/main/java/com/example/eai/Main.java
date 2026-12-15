@@ -20,6 +20,7 @@ import com.example.eai.scheduler.ShipmentScheduler;
 import com.example.eai.service.OrderService;
 import com.example.eai.service.ReceiptService;
 import com.example.eai.service.ShipmentService;
+import com.example.eai.monitoring.IntegrationMetrics;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -47,6 +48,9 @@ public class Main {
             // 1. 실행 환경 설정
             SchedulerConfig schedulerConfig =
                     SchedulerConfig.load();
+
+            IntegrationMetrics metrics =
+                    new IntegrationMetrics();
 
             log.info(
                     "Runtime configuration loaded. {}",
@@ -148,7 +152,8 @@ public class Main {
                             receiptService,
                             5,
                             schedulerConfig.receiptDelaySeconds(),
-                            schedulerConfig.receiptBatchSize()
+                            schedulerConfig.receiptBatchSize(),
+                            metrics
                     );
 
             ShipmentScheduler shipmentScheduler =
@@ -156,7 +161,8 @@ public class Main {
                             shipmentService,
                             5,
                             schedulerConfig.shipmentDelaySeconds(),
-                            schedulerConfig.shipmentBatchSize()
+                            schedulerConfig.shipmentBatchSize(),
+                            metrics
                     );
 
             OrderApiServer apiServer = null;
@@ -167,7 +173,8 @@ public class Main {
                 apiServer = new OrderApiServer(
                         schedulerConfig.apiPort(),
                         orderService,
-                        orderRepository
+                        orderRepository,
+                        metrics
                 );
 
                 OrderApiServer runningApiServer =

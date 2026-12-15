@@ -1,12 +1,15 @@
 package com.example.eai.scheduler;
 
 import com.example.eai.model.ShipmentProcessingResult;
+import com.example.eai.monitoring.IntegrationMetrics;
+import com.example.eai.monitoring.IntegrationType;
 import com.example.eai.service.ShipmentService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.sql.SQLException;
 import java.util.Objects;
+import java.util.concurrent.TimeUnit;
 
 public class ShipmentScheduler implements AutoCloseable {
 
@@ -17,6 +20,8 @@ public class ShipmentScheduler implements AutoCloseable {
 
     private final ShipmentService shipmentService;
 
+    private final IntegrationMetrics metrics;
+
     private final JobScheduler scheduler;
 
     private final int batchSize;
@@ -25,11 +30,15 @@ public class ShipmentScheduler implements AutoCloseable {
             ShipmentService shipmentService,
             long initialDelaySeconds,
             long delaySeconds,
-            int batchSize
+            int batchSize,
+            IntegrationMetrics metrics
     ) {
 
         this.shipmentService =
                 Objects.requireNonNull(shipmentService);
+
+        this.metrics =
+                Objects.requireNonNull(metrics);
 
         if (batchSize < 1) {
 
@@ -51,12 +60,22 @@ public class ShipmentScheduler implements AutoCloseable {
 
     private void processShipments() {
 
+        long startTime = System.nanoTime();
+
         try {
 
             ShipmentProcessingResult result =
                     shipmentService.processPendingShipments(
                             batchSize
                     );
+
+            metrics.recordExecution(
+                    IntegrationType.SHIPMENT,
+                    result.successCount(),
+                    result.failureCount(),
+                    0,
+                    elapsedMillis(startTime)
+            );
 
             if (result.hasFailures()) {
 
@@ -76,12 +95,33 @@ public class ShipmentScheduler implements AutoCloseable {
 
         } catch (SQLException e) {
 
+            metrics.recordExecutionFailure(
+                    IntegrationType.SHIPMENT,
+                    elapsedMillis(startTime)
+            );
+
             log.error(
                     "Shipment job database failure. SQLState: {}, ErrorCode: {}",
                     e.getSQLState(),
                     e.getErrorCode()
             );
+
+        } catch (RuntimeException e) {
+
+            metrics.recordExecutionFailure(
+                    IntegrationType.SHIPMENT,
+                    elapsedMillis(startTime)
+            );
+
+            throw e;
         }
+    }
+
+    private long elapsedMillis(long startTime) {
+
+        return TimeUnit.NANOSECONDS.toMillis(
+                System.nanoTime() - startTime
+        );
     }
 
     public void start() {
