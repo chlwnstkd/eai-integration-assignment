@@ -1,4 +1,3 @@
-
 package com.example.eai.config;
 
 public class AppConfig {
