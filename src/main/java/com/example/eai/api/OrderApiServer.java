@@ -1,6 +1,7 @@
 package com.example.eai.api;
 
 import com.example.eai.service.OrderService;
+import com.example.eai.repository.OrderRepository;
 import com.sun.net.httpserver.HttpServer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -24,7 +25,15 @@ public class OrderApiServer implements AutoCloseable {
             OrderService orderService
     ) throws IOException {
 
-        // 1. HTTP 서버 생성
+        this(port, orderService, null);
+    }
+
+    public OrderApiServer(
+            int port,
+            OrderService orderService,
+            OrderRepository orderRepository
+    ) throws IOException {
+
         server = HttpServer.create(
                 new InetSocketAddress(
                         "127.0.0.1",
@@ -33,13 +42,14 @@ public class OrderApiServer implements AutoCloseable {
                 50
         );
 
-        // 2. API 경로 등록
         server.createContext(
                 "/api/orders",
-                new OrderHandler(orderService)
+                new OrderHandler(
+                        orderService,
+                        orderRepository
+                )
         );
 
-        // 3. 요청 처리 스레드 설정
         executor = Executors.newFixedThreadPool(4);
 
         server.setExecutor(executor);

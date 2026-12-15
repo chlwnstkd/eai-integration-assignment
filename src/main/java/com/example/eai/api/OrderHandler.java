@@ -3,6 +3,9 @@ package com.example.eai.api;
 import com.example.eai.model.OrderApiResponse;
 import com.example.eai.model.OrderMappingResult;
 import com.example.eai.service.OrderService;
+import com.example.eai.model.Order;
+import com.example.eai.repository.OrderRepository;
+
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpHandler;
@@ -19,6 +22,8 @@ import java.nio.charset.CharacterCodingException;
 import java.nio.charset.Charset;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
+import java.sql.SQLException;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
@@ -32,12 +37,23 @@ public class OrderHandler implements HttpHandler {
 
     private final OrderService orderService;
 
+    private final OrderRepository orderRepository;
+
     private final ObjectMapper objectMapper =
             new ObjectMapper();
 
     public OrderHandler(OrderService orderService) {
 
+        this(orderService, null);
+    }
+
+    public OrderHandler(
+            OrderService orderService,
+            OrderRepository orderRepository
+    ) {
+
         this.orderService = orderService;
+        this.orderRepository = orderRepository;
     }
 
     @Override
@@ -178,9 +194,48 @@ public class OrderHandler implements HttpHandler {
                 return;
             }
 
-            // 7. API 응답 객체 생성
+            // 7. 정상 주문 데이터 DB 저장
+            List<Order> savedOrders = List.of();
+
+            if (orderRepository != null
+                    && result.successCount() > 0) {
+
+                try {
+
+                    savedOrders = orderService.saveOrders(
+                            result,
+                            orderRepository
+                    );
+
+                    log.info("Order database save completed. Count: {}",
+                            savedOrders.size());
+
+                } catch (SQLException | RuntimeException e) {
+
+                    log.error(
+                            "Order database save failed. Type: {}",
+                            e.getClass().getSimpleName()
+                    );
+
+                    sendJson(
+                            exchange,
+                            500,
+                            Map.of(
+                                    "status", "FAILED",
+                                    "message", "Order database save failed."
+                            )
+                    );
+
+                    return;
+                }
+            }
+
+            // 8. API 응답 객체 생성
             OrderApiResponse response =
-                    OrderApiResponse.from(result);
+                    OrderApiResponse.from(
+                            result,
+                            savedOrders
+                    );
 
             int statusCode =
                     result.successCount() == 0 ? 422 : 200;

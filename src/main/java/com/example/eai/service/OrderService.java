@@ -6,6 +6,8 @@ import com.example.eai.model.ItemInfo;
 import com.example.eai.model.OrderMappingResult;
 import com.example.eai.parser.OrderXmlParser;
 import com.example.eai.parser.XmlNormalizer;
+import com.example.eai.model.Order;
+import com.example.eai.repository.OrderRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.w3c.dom.Document;
@@ -14,6 +16,7 @@ import org.xml.sax.SAXException;
 import javax.xml.parsers.ParserConfigurationException;
 import java.io.IOException;
 import java.util.List;
+import java.sql.SQLException;
 
 public class OrderService {
 
@@ -28,6 +31,22 @@ public class OrderService {
 
     private final OrderMapper mapper =
             new OrderMapper();
+
+    public List<Order> saveOrders(
+            OrderMappingResult result,
+            OrderRepository repository
+    ) throws SQLException {
+
+        if (result == null || repository == null) {
+            throw new IllegalArgumentException(
+                    "Mapping result and repository are required."
+            );
+        }
+
+        return repository.saveAll(
+                result.orders()
+        );
+    }
 
     public OrderMappingResult process(String xmlFragment)
             throws ParserConfigurationException,

@@ -7,6 +7,8 @@ import com.example.eai.database.DatabaseConnectionChecker;
 import com.example.eai.model.ConnectionInfo;
 import com.example.eai.model.OrderMappingResult;
 import com.example.eai.service.OrderService;
+import com.example.eai.database.OracleConnectionFactory;
+import com.example.eai.repository.OrderRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.xml.sax.SAXException;
@@ -75,11 +77,25 @@ public class Main {
                     sampleResult.failureCount()
             );
 
-            // 5. REST API 서버 생성
+            // 주문 DB 연결 Factory 생성
+            OracleConnectionFactory orderConnectionFactory =
+                    new OracleConnectionFactory(
+                            connectionInfo.orderDatabase()
+                    );
+
+            // 주문 Repository 생성
+            OrderRepository orderRepository =
+                    new OrderRepository(
+                            orderConnectionFactory,
+                            connectionInfo.applicantKey()
+                    );
+
+            // REST API 서버 생성
             OrderApiServer apiServer =
                     new OrderApiServer(
                             8080,
-                            orderService
+                            orderService,
+                            orderRepository
                     );
 
             // 6. 프로그램 종료 시 서버 정리

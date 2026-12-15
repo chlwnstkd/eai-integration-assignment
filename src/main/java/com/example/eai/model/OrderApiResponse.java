@@ -7,6 +7,8 @@ public record OrderApiResponse(
         int totalCount,
         int successCount,
         int failureCount,
+        int savedCount,
+        List<String> orderIds,
         List<ErrorDetail> errors
 ) {
 
@@ -19,6 +21,14 @@ public record OrderApiResponse(
 
     public static OrderApiResponse from(
             OrderMappingResult result
+    ) {
+
+        return from(result, List.of());
+    }
+
+    public static OrderApiResponse from(
+            OrderMappingResult result,
+            List<Order> savedOrders
     ) {
 
         String status;
@@ -46,11 +56,18 @@ public record OrderApiResponse(
                         ))
                         .toList();
 
+        List<String> orderIds =
+                savedOrders.stream()
+                        .map(Order::orderId)
+                        .toList();
+
         return new OrderApiResponse(
                 status,
                 result.totalCount(),
                 result.successCount(),
                 result.failureCount(),
+                savedOrders.size(),
+                orderIds,
                 errorDetails
         );
     }
