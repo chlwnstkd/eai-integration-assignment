@@ -12,17 +12,19 @@ import com.example.eai.ftp.FtpConnectionChecker;
 import com.example.eai.ftp.FtpFileUploader;
 import com.example.eai.model.ConnectionInfo;
 import com.example.eai.model.OrderMappingResult;
+import com.example.eai.monitoring.IntegrationErrorHistory;
+import com.example.eai.monitoring.IntegrationMetrics;
+import com.example.eai.monitoring.MonitorService;
+import com.example.eai.monitoring.OrderDetailService;
 import com.example.eai.receipt.ReceiptFileGenerator;
 import com.example.eai.repository.OrderRepository;
+import com.example.eai.repository.ReceiptHistoryRepository;
 import com.example.eai.repository.ShipmentRepository;
 import com.example.eai.scheduler.ReceiptScheduler;
 import com.example.eai.scheduler.ShipmentScheduler;
 import com.example.eai.service.OrderService;
 import com.example.eai.service.ReceiptService;
 import com.example.eai.service.ShipmentService;
-import com.example.eai.monitoring.IntegrationMetrics;
-import com.example.eai.monitoring.MonitorService;
-import com.example.eai.repository.ReceiptHistoryRepository;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -53,6 +55,9 @@ public class Main {
 
             IntegrationMetrics metrics =
                     new IntegrationMetrics();
+
+            IntegrationErrorHistory errorHistory =
+                    new IntegrationErrorHistory(200);
 
             log.info(
                     "Runtime configuration loaded. {}",
@@ -112,6 +117,12 @@ public class Main {
                             connectionInfo.applicantKey()
                     );
 
+            ReceiptHistoryRepository receiptHistoryRepository =
+                    new ReceiptHistoryRepository(
+                            Path.of("data", "receipt-history"),
+                            connectionInfo.applicantKey()
+                    );
+
             // 8. 영수증 파일 생성 객체
             ReceiptFileGenerator receiptFileGenerator =
                     new ReceiptFileGenerator(
@@ -135,28 +146,32 @@ public class Main {
                     checkFtpConnection(ftpClientFactory);
 
             // 11. 업무 Service 생성
-            ReceiptHistoryRepository receiptHistoryRepository =
-                    new ReceiptHistoryRepository(
-                            Path.of("data", "receipt-history"),
-                            connectionInfo.applicantKey()
-                    );
-
             ReceiptService receiptService =
                     new ReceiptService(
                             orderRepository,
                             receiptFileGenerator,
                             ftpFileUploader,
-                            receiptHistoryRepository
+                            receiptHistoryRepository,
+                            errorHistory
                     );
 
             ShipmentService shipmentService =
                     new ShipmentService(
                             orderRepository,
-                            shipmentRepository
+                            shipmentRepository,
+                            errorHistory
                     );
 
+            // 12. 개별 주문 조회 Service 생성
+            OrderDetailService orderDetailService =
+                    new OrderDetailService(
+                            orderRepository,
+                            shipmentRepository,
+                            receiptHistoryRepository,
+                            errorHistory
+                    );
 
-            // 12. Scheduler 생성
+            // 13. Scheduler 생성
             ReceiptScheduler receiptScheduler =
                     new ReceiptScheduler(
                             receiptService,
@@ -175,6 +190,7 @@ public class Main {
                             metrics
                     );
 
+            // 14. 전체 모니터링 Service 생성
             MonitorService monitorService =
                     new MonitorService(
                             orderRepository,
@@ -188,7 +204,7 @@ public class Main {
 
             try {
 
-                // 13. REST API 서버 생성
+                // 15. REST API 서버 생성
                 apiServer = new OrderApiServer(
                         schedulerConfig.apiPort(),
                         orderService,
@@ -197,10 +213,21 @@ public class Main {
                         monitorService::getMonitoringStatus
                 );
 
+                // 16. 개별 주문 및 오류 모니터링 API 등록
+                apiServer.registerDetailMonitoring(
+                        orderDetailService,
+                        errorHistory,
+                        receiptHistoryRepository
+                );
+
+                log.info(
+                        "Order detail and error monitoring APIs registered."
+                );
+
                 OrderApiServer runningApiServer =
                         apiServer;
 
-                // 14. 종료 처리 등록
+                // 17. 종료 처리 등록
                 Runtime.getRuntime().addShutdownHook(
                         new Thread(
                                 () -> shutdown(
@@ -212,10 +239,10 @@ public class Main {
                         )
                 );
 
-                // 15. REST API 서버 실행
+                // 18. REST API 서버 실행
                 apiServer.start();
 
-                // 16. 영수증 Scheduler 실행 여부
+                // 19. 영수증 Scheduler 실행 여부
                 if (schedulerConfig.canStartReceiptScheduler()
                         && ftpAvailable) {
 
@@ -231,7 +258,7 @@ public class Main {
                     );
                 }
 
-                // 17. 배송 Scheduler 실행 여부
+                // 20. 배송 Scheduler 실행 여부
                 if (schedulerConfig.shipmentEnabled()) {
 
                     shipmentScheduler.start();
@@ -243,7 +270,7 @@ public class Main {
                     );
                 }
 
-                // 18. 최종 실행 상태
+                // 21. 최종 실행 상태
                 log.info(
                         "Application runtime status. ReceiptScheduler: {}, ShipmentScheduler: {}",
                         receiptScheduler.isRunning(),
@@ -269,25 +296,33 @@ public class Main {
 
             Thread.currentThread().interrupt();
 
-            log.error("Application execution interrupted.");
+            log.error(
+                    "Application execution interrupted."
+            );
 
             System.exit(1);
 
         } catch (GeneralSecurityException e) {
 
-            log.error("Connection info decryption failed.");
+            log.error(
+                    "Connection info decryption failed."
+            );
 
             System.exit(1);
 
         } catch (CharacterCodingException e) {
 
-            log.error("Sample character decoding failed.");
+            log.error(
+                    "Sample character decoding failed."
+            );
 
             System.exit(1);
 
         } catch (ParserConfigurationException e) {
 
-            log.error("XML parser configuration failed.");
+            log.error(
+                    "XML parser configuration failed."
+            );
 
             System.exit(1);
 
@@ -303,7 +338,9 @@ public class Main {
 
         } catch (SAXException e) {
 
-            log.error("XML processing failed.");
+            log.error(
+                    "XML processing failed."
+            );
 
             System.exit(1);
 
@@ -337,6 +374,7 @@ public class Main {
         }
     }
 
+    // Oracle DB 연결 및 현재 저장 건수 확인
     private static void checkDatabaseConnections(
             ConnectionInfo connectionInfo
     ) throws SQLException {
@@ -365,6 +403,7 @@ public class Main {
         );
     }
 
+    // FTP 서버 연결 상태 확인
     private static boolean checkFtpConnection(
             FtpClientFactory clientFactory
     ) {
@@ -391,15 +430,21 @@ public class Main {
         }
     }
 
+    // 애플리케이션 종료 처리
     private static synchronized void shutdown(
             OrderApiServer apiServer,
             ReceiptScheduler receiptScheduler,
             ShipmentScheduler shipmentScheduler
     ) {
 
-        log.info("EAI application shutdown requested.");
+        log.info(
+                "EAI application shutdown requested."
+        );
 
-        closeSafely(apiServer, "REST API");
+        closeSafely(
+                apiServer,
+                "REST API"
+        );
 
         closeSafely(
                 receiptScheduler,
@@ -411,15 +456,19 @@ public class Main {
                 "Shipment scheduler"
         );
 
-        log.info("EAI application shutdown steps completed.");
+        log.info(
+                "EAI application shutdown steps completed."
+        );
     }
 
+    // 개별 자원 안전 종료
     private static void closeSafely(
             AutoCloseable resource,
             String resourceName
     ) {
 
         if (resource == null) {
+
             return;
         }
 

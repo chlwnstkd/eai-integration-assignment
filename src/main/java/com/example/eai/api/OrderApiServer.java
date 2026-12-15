@@ -2,8 +2,11 @@ package com.example.eai.api;
 
 import com.example.eai.service.OrderService;
 import com.example.eai.repository.OrderRepository;
+import com.example.eai.repository.ReceiptHistoryRepository;
 import com.example.eai.monitoring.IntegrationMetrics;
+import com.example.eai.monitoring.IntegrationErrorHistory;
 import com.example.eai.monitoring.MonitoringResponse;
+import com.example.eai.monitoring.OrderDetailService;
 import com.sun.net.httpserver.HttpServer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -18,9 +21,7 @@ import java.util.function.Supplier;
 public class OrderApiServer implements AutoCloseable {
 
     private static final Logger log =
-            LoggerFactory.getLogger(
-                    OrderApiServer.class
-            );
+            LoggerFactory.getLogger(OrderApiServer.class);
 
     private final HttpServer server;
 
@@ -80,6 +81,7 @@ public class OrderApiServer implements AutoCloseable {
     ) throws IOException {
 
         Objects.requireNonNull(orderService);
+
         Objects.requireNonNull(metrics);
 
         server = HttpServer.create(
@@ -118,6 +120,34 @@ public class OrderApiServer implements AutoCloseable {
                 Executors.newFixedThreadPool(4);
 
         server.setExecutor(executor);
+    }
+
+    public void registerDetailMonitoring(
+            OrderDetailService orderDetailService,
+            IntegrationErrorHistory errorHistory,
+            ReceiptHistoryRepository receiptHistoryRepository
+    ) {
+
+        Objects.requireNonNull(orderDetailService);
+
+        Objects.requireNonNull(errorHistory);
+
+        Objects.requireNonNull(receiptHistoryRepository);
+
+        server.createContext(
+                "/api/orders/",
+                new OrderDetailHandler(
+                        orderDetailService
+                )
+        );
+
+        server.createContext(
+                "/api/monitoring/errors",
+                new ErrorHistoryHandler(
+                        errorHistory,
+                        receiptHistoryRepository
+                )
+        );
     }
 
     public void start() {

@@ -18,6 +18,10 @@ import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Comparator;
+import java.nio.file.DirectoryStream;
 
 public class ReceiptHistoryRepository {
 
@@ -257,5 +261,61 @@ public class ReceiptHistoryRepository {
                     e
             );
         }
+    }
+    public synchronized List<ReceiptTransferHistory>
+    findAll() throws IOException {
+
+        List<ReceiptTransferHistory> histories =
+                new ArrayList<>();
+
+        try (DirectoryStream<Path> files =
+                     Files.newDirectoryStream(
+                             directory,
+                             "*.json"
+                     )) {
+
+            for (Path file : files) {
+
+                String fileName =
+                        file.getFileName().toString();
+
+                if (!fileName.matches(
+                        "[A-Z][0-9]{3}\\.json"
+                )) {
+
+                    continue;
+                }
+
+                String orderId =
+                        fileName.substring(0, 4);
+
+                ReceiptTransferHistory history =
+                        findByOrderId(orderId)
+                                .orElseThrow(() ->
+                                        new IOException(
+                                                "Receipt history disappeared."
+                                        )
+                                );
+
+                histories.add(history);
+            }
+
+        } catch (NoSuchFileException e) {
+
+            if (Files.notExists(directory)) {
+
+                return List.of();
+            }
+
+            throw e;
+        }
+
+        return histories.stream()
+                .sorted(
+                        Comparator.comparing(
+                                ReceiptTransferHistory::orderId
+                        )
+                )
+                .toList();
     }
 }

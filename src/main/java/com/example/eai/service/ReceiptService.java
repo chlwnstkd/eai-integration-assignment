@@ -10,6 +10,8 @@ import com.example.eai.model.ReceiptTransferStatus;
 import com.example.eai.receipt.ReceiptFileGenerator;
 import com.example.eai.repository.OrderRepository;
 import com.example.eai.repository.ReceiptHistoryRepository;
+import com.example.eai.monitoring.IntegrationErrorHistory;
+import com.example.eai.monitoring.IntegrationType;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -41,11 +43,30 @@ public class ReceiptService {
 
     private final OrderStatusService orderStatusService;
 
+    private final IntegrationErrorHistory errorHistory;
+
     public ReceiptService(
             OrderRepository orderRepository,
             ReceiptFileGenerator fileGenerator,
             FtpFileUploader ftpFileUploader,
             ReceiptHistoryRepository historyRepository
+    ) {
+
+        this(
+                orderRepository,
+                fileGenerator,
+                ftpFileUploader,
+                historyRepository,
+                new IntegrationErrorHistory()
+        );
+    }
+
+    public ReceiptService(
+            OrderRepository orderRepository,
+            ReceiptFileGenerator fileGenerator,
+            FtpFileUploader ftpFileUploader,
+            ReceiptHistoryRepository historyRepository,
+            IntegrationErrorHistory errorHistory
     ) {
 
         this.orderRepository =
@@ -59,6 +80,9 @@ public class ReceiptService {
 
         this.historyRepository =
                 Objects.requireNonNull(historyRepository);
+
+        this.errorHistory =
+                Objects.requireNonNull(errorHistory);
 
         this.orderStatusService =
                 new OrderStatusService(orderRepository);
@@ -83,6 +107,7 @@ public class ReceiptService {
 
         int heldCount = 0;
 
+        // 1. 처리 보류 주문을 배치 대상에서 제외
         for (Order order : pendingOrders) {
 
             try {
@@ -115,6 +140,12 @@ public class ReceiptService {
 
                 heldCount++;
 
+                recordError(
+                        order.orderId(),
+                        "HISTORY_READ",
+                        "HISTORY_UNAVAILABLE"
+                );
+
                 log.error(
                         "Receipt history unavailable. OrderId: {}, Type: {}",
                         order.orderId(),
@@ -139,6 +170,7 @@ public class ReceiptService {
         int failureCount = 0;
         int skippedCount = 0;
 
+        // 2. 영수증 업무 처리
         for (Order order : orders) {
 
             String stage = "HISTORY_READ";
@@ -166,6 +198,7 @@ public class ReceiptService {
                                 .status()
                                 .isTransferConfirmed();
 
+                // 3. 이미 FTP 전송이 확인된 주문
                 if (transferConfirmed) {
 
                     log.info(
@@ -175,11 +208,13 @@ public class ReceiptService {
 
                 } else {
 
+                    // 4. 신규 영수증 파일 생성
                     stage = "FILE_GENERATION";
 
                     Path receiptFile =
                             fileGenerator.generate(order);
 
+                    // 5. FTP 전송 시작 이력 저장
                     stage = "HISTORY_PREPARE";
 
                     saveHistory(
@@ -192,6 +227,7 @@ public class ReceiptService {
 
                     try {
 
+                        // 6. FTP 신규 파일 업로드
                         FtpUploadResult uploadResult =
                                 ftpFileUploader.upload(
                                         receiptFile
@@ -224,6 +260,7 @@ public class ReceiptService {
                             );
                         }
 
+                        // 7. FTP 전송 성공 이력 저장
                         stage = "HISTORY_CONFIRM";
 
                         saveHistory(
@@ -243,6 +280,7 @@ public class ReceiptService {
                     }
                 }
 
+                // 8. 주문 DB 회계 완료 상태 반영
                 stage = "STATUS_UPDATE";
 
                 boolean updated =
@@ -255,6 +293,12 @@ public class ReceiptService {
 
                     failureCount++;
 
+                    recordError(
+                            order.orderId(),
+                            stage,
+                            "STATUS_UPDATE_NOT_CONFIRMED"
+                    );
+
                     log.error(
                             "Receipt status update not confirmed. OrderId: {}",
                             order.orderId()
@@ -263,6 +307,7 @@ public class ReceiptService {
                     continue;
                 }
 
+                // 9. 최종 전송 이력 완료 처리
                 stage = "HISTORY_COMPLETE";
 
                 saveHistory(
@@ -282,6 +327,12 @@ public class ReceiptService {
 
                 failureCount++;
 
+                recordError(
+                        order.orderId(),
+                        stage,
+                        "DATABASE_ERROR"
+                );
+
                 log.error(
                         "Receipt database failure. OrderId: {}, Stage: {}, SQLState: {}, ErrorCode: {}",
                         order.orderId(),
@@ -294,6 +345,14 @@ public class ReceiptService {
 
                 failureCount++;
 
+                recordError(
+                        order.orderId(),
+                        stage,
+                        e instanceof IOException
+                                ? "IO_ERROR"
+                                : "PROCESSING_ERROR"
+                );
+
                 log.error(
                         "Receipt processing failed. OrderId: {}, Stage: {}, Type: {}",
                         order.orderId(),
@@ -303,6 +362,7 @@ public class ReceiptService {
             }
         }
 
+        // 10. 배치 처리 결과 집계
         int notProcessedCount =
                 orders.size()
                         - successCount
@@ -331,6 +391,7 @@ public class ReceiptService {
         return result;
     }
 
+    // FTP 전송 이력 저장
     private void saveHistory(
             String orderId,
             ReceiptTransferStatus status,
@@ -346,6 +407,7 @@ public class ReceiptService {
         );
     }
 
+    // 불확실한 전송 결과를 안전하게 기록
     private void markUncertainSafely(
             String orderId,
             Exception originalError
@@ -380,6 +442,7 @@ public class ReceiptService {
         }
     }
 
+    // 영수증 처리 대상 주문 조회
     private List<Order> findPendingOrders()
             throws SQLException {
 
@@ -416,5 +479,20 @@ public class ReceiptService {
                         )
                 )
                 .toList();
+    }
+
+    // 모니터링을 위한 개별 주문 오류 기록
+    private void recordError(
+            String orderId,
+            String stage,
+            String errorCode
+    ) {
+
+        errorHistory.record(
+                orderId,
+                IntegrationType.RECEIPT,
+                stage,
+                errorCode
+        );
     }
 }
