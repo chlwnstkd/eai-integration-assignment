@@ -18,6 +18,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -331,6 +332,19 @@ class ShipmentServiceTest {
                     createBlockedFactory("ORDER_TB"),
                     "TEST_KEY"
             );
+        }
+
+        @Override
+        public Optional<OrderStatus> findStatusById(
+                String orderId
+        ) {
+
+            return orders.stream()
+                    .filter(order ->
+                            order.orderId().equals(orderId)
+                    )
+                    .map(Order::status)
+                    .findFirst();
         }
 
         @Override

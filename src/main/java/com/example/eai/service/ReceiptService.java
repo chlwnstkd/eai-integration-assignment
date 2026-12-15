@@ -13,7 +13,10 @@ import org.slf4j.LoggerFactory;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.sql.SQLException;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 
 public class ReceiptService {
@@ -29,6 +32,8 @@ public class ReceiptService {
 
     private final FtpFileUploader ftpFileUploader;
 
+    private final OrderStatusService orderStatusService;
+
     public ReceiptService(
             OrderRepository orderRepository,
             ReceiptFileGenerator fileGenerator,
@@ -43,6 +48,9 @@ public class ReceiptService {
 
         this.ftpFileUploader =
                 Objects.requireNonNull(ftpFileUploader);
+
+        this.orderStatusService =
+                new OrderStatusService(orderRepository);
     }
 
     public synchronized ReceiptProcessingResult
@@ -57,9 +65,7 @@ public class ReceiptService {
         }
 
         List<Order> pendingOrders =
-                orderRepository.findByStatus(
-                        OrderStatus.RECEIVED
-                );
+                findPendingOrders();
 
         List<Order> orders =
                 pendingOrders.stream()
@@ -82,7 +88,6 @@ public class ReceiptService {
 
             try {
 
-                // 1. 로컬 영수증 파일 생성
                 Path receiptFile =
                         fileGenerator.generate(order);
 
@@ -91,7 +96,6 @@ public class ReceiptService {
                         order.orderId()
                 );
 
-                // 2. FTP 업로드
                 stage = "FTP_UPLOAD";
 
                 FtpUploadResult uploadResult =
@@ -99,7 +103,6 @@ public class ReceiptService {
                                 receiptFile
                         );
 
-                // 기존 파일은 임의로 성공 처리하지 않음
                 if (uploadResult
                         == FtpUploadResult.ALREADY_EXISTS) {
 
@@ -113,14 +116,12 @@ public class ReceiptService {
                     continue;
                 }
 
-                // 3. 주문 상태 변경
                 stage = "STATUS_UPDATE";
 
                 boolean updated =
-                        orderRepository.updateStatus(
+                        orderStatusService.completeReceipt(
                                 order.orderId(),
-                                OrderStatus.RECEIVED,
-                                OrderStatus.RECEIPT_UPLOADED
+                                order.status()
                         );
 
                 if (!updated) {
@@ -199,5 +200,37 @@ public class ReceiptService {
         );
 
         return result;
+    }
+
+    private List<Order> findPendingOrders()
+            throws SQLException {
+
+        Map<String, Order> orders =
+                new LinkedHashMap<>();
+
+        for (Order order :
+                orderRepository.findByStatus(
+                        OrderStatus.RECEIVED
+                )) {
+
+            orders.put(order.orderId(), order);
+        }
+
+        for (Order order :
+                orderRepository.findByStatus(
+                        OrderStatus.SHIPMENT_SAVED
+                )) {
+
+            orders.put(order.orderId(), order);
+        }
+
+        return orders.values()
+                .stream()
+                .sorted(
+                        Comparator.comparing(
+                                Order::orderId
+                        )
+                )
+                .toList();
     }
 }

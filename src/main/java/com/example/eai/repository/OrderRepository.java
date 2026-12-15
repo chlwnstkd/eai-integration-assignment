@@ -3,8 +3,8 @@ package com.example.eai.repository;
 import com.example.eai.database.OracleConnectionFactory;
 import com.example.eai.model.Order;
 import com.example.eai.model.OrderData;
-import com.example.eai.util.OrderIdGenerator;
 import com.example.eai.model.OrderStatus;
+import com.example.eai.util.OrderIdGenerator;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -16,6 +16,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.LinkedHashMap;
+import java.util.Optional;
 
 public class OrderRepository {
 
@@ -43,35 +44,42 @@ public class OrderRepository {
             """;
 
     private static final String COUNT_BY_STATUS_SQL = """
-        SELECT STATUS, COUNT(*) AS ORDER_COUNT
-        FROM ORDER_TB
-        WHERE APPLICANT_KEY = ?
-        GROUP BY STATUS
-        """;
+            SELECT STATUS, COUNT(*) AS ORDER_COUNT
+            FROM ORDER_TB
+            WHERE APPLICANT_KEY = ?
+            GROUP BY STATUS
+            """;
 
     private static final String SELECT_BY_STATUS_SQL = """
-        SELECT ORDER_ID,
-               APPLICANT_KEY,
-               USER_ID,
-               ITEM_ID,
-               NAME,
-               ADDRESS,
-               ITEM_NAME,
-               PRICE,
-               STATUS
-        FROM ORDER_TB
-        WHERE APPLICANT_KEY = ?
-          AND STATUS = ?
-        ORDER BY ORDER_ID
-        """;
+            SELECT ORDER_ID,
+                   APPLICANT_KEY,
+                   USER_ID,
+                   ITEM_ID,
+                   NAME,
+                   ADDRESS,
+                   ITEM_NAME,
+                   PRICE,
+                   STATUS
+            FROM ORDER_TB
+            WHERE APPLICANT_KEY = ?
+              AND STATUS = ?
+            ORDER BY ORDER_ID
+            """;
 
     private static final String UPDATE_STATUS_SQL = """
-        UPDATE ORDER_TB
-        SET STATUS = ?
-        WHERE ORDER_ID = ?
-          AND APPLICANT_KEY = ?
-          AND STATUS = ?
-        """;
+            UPDATE ORDER_TB
+            SET STATUS = ?
+            WHERE ORDER_ID = ?
+              AND APPLICANT_KEY = ?
+              AND STATUS = ?
+            """;
+
+    private static final String SELECT_STATUS_BY_ID_SQL = """
+            SELECT STATUS
+            FROM ORDER_TB
+            WHERE ORDER_ID = ?
+              AND APPLICANT_KEY = ?
+            """;
 
     private final OracleConnectionFactory connectionFactory;
 
@@ -86,22 +94,25 @@ public class OrderRepository {
     ) {
 
         if (connectionFactory == null) {
+
             throw new IllegalArgumentException(
                     "Connection factory is required."
             );
         }
 
         if (applicantKey == null || applicantKey.isBlank()) {
+
             throw new IllegalArgumentException(
                     "Applicant key is required."
             );
         }
 
         this.connectionFactory = connectionFactory;
+
         this.applicantKey = applicantKey;
     }
 
-
+    // 1. 주문 상태 변경
     public boolean updateStatus(
             String orderId,
             OrderStatus currentStatus,
@@ -118,15 +129,8 @@ public class OrderRepository {
             );
         }
 
-        boolean validTransition =
-                (currentStatus == OrderStatus.RECEIVED
-                        && nextStatus
-                        == OrderStatus.RECEIPT_UPLOADED)
-                        ||
-                        (currentStatus == OrderStatus.RECEIPT_UPLOADED
-                                && nextStatus == OrderStatus.SHIPPED);
-
-        if (!validTransition) {
+        // OrderStatus에 정의된 상태 전환 규칙 검증
+        if (!currentStatus.canTransitionTo(nextStatus)) {
 
             throw new IllegalArgumentException(
                     "Invalid order status transition."
@@ -198,6 +202,58 @@ public class OrderRepository {
         }
     }
 
+    // 2. 주문 ID를 기준으로 최신 상태 조회
+    public Optional<OrderStatus> findStatusById(
+            String orderId
+    ) throws SQLException {
+
+        if (orderId == null
+                || !orderId.matches("[A-Z][0-9]{3}")) {
+
+            throw new IllegalArgumentException(
+                    "Invalid order ID."
+            );
+        }
+
+        try (Connection connection =
+                     connectionFactory.getConnection();
+
+             PreparedStatement statement =
+                     connection.prepareStatement(
+                             SELECT_STATUS_BY_ID_SQL
+                     )) {
+
+            statement.setString(1, orderId);
+            statement.setString(2, applicantKey);
+
+            statement.setQueryTimeout(15);
+
+            try (ResultSet resultSet =
+                         statement.executeQuery()) {
+
+                if (!resultSet.next()) {
+
+                    return Optional.empty();
+                }
+
+                String status =
+                        resultSet.getString("STATUS");
+
+                if (status == null) {
+
+                    throw new IllegalStateException(
+                            "Order status is missing."
+                    );
+                }
+
+                return Optional.of(
+                        OrderStatus.valueOf(status)
+                );
+            }
+        }
+    }
+
+    // 3. 주문 상태별 데이터 조회
     public List<Order> findByStatus(
             OrderStatus status
     ) throws SQLException {
@@ -209,7 +265,8 @@ public class OrderRepository {
             );
         }
 
-        List<Order> orders = new ArrayList<>();
+        List<Order> orders =
+                new ArrayList<>();
 
         try (Connection connection =
                      connectionFactory.getConnection();
@@ -257,17 +314,20 @@ public class OrderRepository {
         return List.copyOf(orders);
     }
 
+    // 4. 주문 데이터 일괄 저장
     public synchronized List<Order> saveAll(
             List<OrderData> orderDataList
     ) throws SQLException {
 
         if (orderDataList == null) {
+
             throw new IllegalArgumentException(
                     "Order data is required."
             );
         }
 
         if (orderDataList.isEmpty()) {
+
             return List.of();
         }
 
@@ -281,12 +341,13 @@ public class OrderRepository {
 
             try {
 
-                // 1. 기존 주문 ID의 최대 번호 조회
+                // 기존 주문 ID의 최대 번호 조회
                 int lastNumber =
                         findLastOrderNumber(connection);
 
-                // 2. ID 범위 초과 사전 확인
+                // ID 범위 초과 사전 확인
                 if (orderDataList.size() > 999 - lastNumber) {
+
                     throw new IllegalStateException(
                             "Not enough ORDER_ID values."
                     );
@@ -297,7 +358,7 @@ public class OrderRepository {
                         orderDataList.size()
                 );
 
-                // 3. 주문 INSERT
+                // 주문 INSERT
                 try (PreparedStatement statement =
                              connection.prepareStatement(
                                      INSERT_SQL
@@ -324,6 +385,7 @@ public class OrderRepository {
                                 statement.executeUpdate();
 
                         if (affectedRows != 1) {
+
                             throw new SQLException(
                                     "Unexpected inserted row count."
                             );
@@ -333,11 +395,11 @@ public class OrderRepository {
                     }
                 }
 
-                // 4. 정상적으로 저장한 결과 준비
+                // 정상적으로 저장한 결과 준비
                 List<Order> result =
                         List.copyOf(savedOrders);
 
-                // 5. DB 변경 확정
+                // DB 변경 확정
                 connection.commit();
 
                 log.info(
@@ -371,6 +433,7 @@ public class OrderRepository {
         }
     }
 
+    // 5. 기존 주문 ID의 최대 번호 조회
     private int findLastOrderNumber(
             Connection connection
     ) throws SQLException {
@@ -413,6 +476,7 @@ public class OrderRepository {
         return maxNumber;
     }
 
+    // 6. 주문 INSERT 매개변수 설정
     private void bindOrder(
             PreparedStatement statement,
             Order order
@@ -428,6 +492,8 @@ public class OrderRepository {
         statement.setString(8, order.price());
         statement.setString(9, order.status().name());
     }
+
+    // 7. 모니터링을 위한 주문 상태별 건수 조회
     public Map<String, Long> countByStatus()
             throws SQLException {
 
@@ -450,10 +516,7 @@ public class OrderRepository {
                              COUNT_BY_STATUS_SQL
                      )) {
 
-            statement.setString(
-                    1,
-                    applicantKey
-            );
+            statement.setString(1, applicantKey);
 
             statement.setQueryTimeout(15);
 
