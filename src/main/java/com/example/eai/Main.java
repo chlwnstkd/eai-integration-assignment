@@ -4,6 +4,7 @@ import com.example.eai.api.OrderApiServer;
 import com.example.eai.bootstrap.ApplicationContext;
 import com.example.eai.bootstrap.ApplicationInitializer;
 import com.example.eai.config.AppConfig;
+import com.example.eai.config.SchedulerConfig;
 import com.example.eai.database.DatabaseConnectionChecker;
 import com.example.eai.database.OracleConnectionFactory;
 import com.example.eai.ftp.FtpClientFactory;
@@ -13,8 +14,12 @@ import com.example.eai.model.ConnectionInfo;
 import com.example.eai.model.OrderMappingResult;
 import com.example.eai.receipt.ReceiptFileGenerator;
 import com.example.eai.repository.OrderRepository;
+import com.example.eai.repository.ShipmentRepository;
+import com.example.eai.scheduler.ReceiptScheduler;
+import com.example.eai.scheduler.ShipmentScheduler;
 import com.example.eai.service.OrderService;
 import com.example.eai.service.ReceiptService;
+import com.example.eai.service.ShipmentService;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -39,7 +44,16 @@ public class Main {
 
         try {
 
-            // 1. 애플리케이션 초기화
+            // 1. 실행 환경 설정
+            SchedulerConfig schedulerConfig =
+                    SchedulerConfig.load();
+
+            log.info(
+                    "Runtime configuration loaded. {}",
+                    schedulerConfig
+            );
+
+            // 2. 애플리케이션 초기화
             ApplicationInitializer initializer =
                     new ApplicationInitializer();
 
@@ -49,35 +63,14 @@ public class Main {
             ConnectionInfo connectionInfo =
                     context.connectionInfo();
 
-            // 2. DB 연결 및 데이터 개수 확인
-            DatabaseConnectionChecker databaseChecker =
-                    new DatabaseConnectionChecker();
+            // 3. DB 연결 확인
+            checkDatabaseConnections(connectionInfo);
 
-            long orderCount = databaseChecker.check(
-                    connectionInfo.orderDatabase(),
-                    connectionInfo.applicantKey()
-            );
-
-            long shipmentCount = databaseChecker.check(
-                    connectionInfo.shipmentDatabase(),
-                    connectionInfo.applicantKey()
-            );
-
-            log.info(
-                    "Current order count: {}",
-                    orderCount
-            );
-
-            log.info(
-                    "Current shipment count: {}",
-                    shipmentCount
-            );
-
-            // 3. 주문 Service 생성
+            // 4. 주문 Service 생성
             OrderService orderService =
                     new OrderService();
 
-            // 4. 제공 샘플 데이터 매핑 확인
+            // 5. 샘플 데이터 매핑 검증
             OrderMappingResult sampleResult =
                     orderService.processNormalizedXml(
                             context.sampleXml()
@@ -89,47 +82,53 @@ public class Main {
                     sampleResult.failureCount()
             );
 
-            // 5. 주문 DB 연결 Factory 생성
+            // 6. DB Connection Factory 생성
             OracleConnectionFactory orderConnectionFactory =
                     new OracleConnectionFactory(
                             connectionInfo.orderDatabase()
                     );
 
-            // 6. 주문 Repository 생성
+            OracleConnectionFactory shipmentConnectionFactory =
+                    new OracleConnectionFactory(
+                            connectionInfo.shipmentDatabase()
+                    );
+
+            // 7. Repository 생성
             OrderRepository orderRepository =
                     new OrderRepository(
                             orderConnectionFactory,
                             connectionInfo.applicantKey()
                     );
 
-            // 7. 영수증 파일 생성 객체
+            ShipmentRepository shipmentRepository =
+                    new ShipmentRepository(
+                            shipmentConnectionFactory,
+                            connectionInfo.applicantKey()
+                    );
+
+            // 8. 영수증 파일 생성 객체
             ReceiptFileGenerator receiptFileGenerator =
                     new ReceiptFileGenerator(
                             Path.of("receipts"),
                             AppConfig.getApplicantName()
                     );
 
-            // 8. FTP 연결 Factory 생성
+            // 9. FTP 연결 및 업로드 객체
             FtpClientFactory ftpClientFactory =
                     new FtpClientFactory(
                             connectionInfo.ftp()
                     );
 
-            // 9. FTP 연결 및 목록 조회 검사
-            FtpConnectionChecker ftpChecker =
-                    new FtpConnectionChecker(
-                            ftpClientFactory
-                    );
-
-            ftpChecker.check();
-
-            // 10. FTP 파일 업로드 객체 생성
             FtpFileUploader ftpFileUploader =
                     new FtpFileUploader(
                             ftpClientFactory
                     );
 
-            // 11. 영수증 업무 처리 Service 생성
+            // 10. FTP 연결 상태 확인
+            boolean ftpAvailable =
+                    checkFtpConnection(ftpClientFactory);
+
+            // 11. 업무 Service 생성
             ReceiptService receiptService =
                     new ReceiptService(
                             orderRepository,
@@ -137,36 +136,107 @@ public class Main {
                             ftpFileUploader
                     );
 
-            // 12. 최초 FTP 업로드 검증
-            // 실제 주문 1건만 처리
-//            receiptService.processPendingReceipts(1);
-
-
-            // 13. REST API 서버 생성
-            OrderApiServer apiServer =
-                    new OrderApiServer(
-                            8080,
-                            orderService,
-                            orderRepository
+            ShipmentService shipmentService =
+                    new ShipmentService(
+                            orderRepository,
+                            shipmentRepository
                     );
 
-            // 14. 프로그램 종료 시 서버 정리
-            Runtime.getRuntime().addShutdownHook(
-                    new Thread(
-                            apiServer::close,
-                            "eai-shutdown"
-                    )
-            );
+            // 12. Scheduler 생성
+            ReceiptScheduler receiptScheduler =
+                    new ReceiptScheduler(
+                            receiptService,
+                            5,
+                            schedulerConfig.receiptDelaySeconds(),
+                            schedulerConfig.receiptBatchSize()
+                    );
 
-            // 15. REST API 서버 실행
-            apiServer.start();
+            ShipmentScheduler shipmentScheduler =
+                    new ShipmentScheduler(
+                            shipmentService,
+                            5,
+                            schedulerConfig.shipmentDelaySeconds(),
+                            schedulerConfig.shipmentBatchSize()
+                    );
 
-            log.info("EAI application is ready.");
+            OrderApiServer apiServer = null;
 
-            // TODO: Automatic receipt processing scheduler
-            // TODO: Shipment database integration
-            // TODO: Shipment scheduler
-            // TODO: Integration monitoring
+            try {
+
+                // 13. REST API 서버 생성
+                apiServer = new OrderApiServer(
+                        schedulerConfig.apiPort(),
+                        orderService,
+                        orderRepository
+                );
+
+                OrderApiServer runningApiServer =
+                        apiServer;
+
+                // 14. 종료 처리 등록
+                Runtime.getRuntime().addShutdownHook(
+                        new Thread(
+                                () -> shutdown(
+                                        runningApiServer,
+                                        receiptScheduler,
+                                        shipmentScheduler
+                                ),
+                                "eai-shutdown"
+                        )
+                );
+
+                // 15. REST API 서버 실행
+                apiServer.start();
+
+                // 16. 영수증 Scheduler 실행 여부
+                if (schedulerConfig.canStartReceiptScheduler()
+                        && ftpAvailable) {
+
+                    receiptScheduler.start();
+
+                } else {
+
+                    log.warn(
+                            "Receipt scheduler disabled. Enabled: {}, PolicyConfirmed: {}, FtpAvailable: {}",
+                            schedulerConfig.receiptEnabled(),
+                            schedulerConfig.ftpNoOverwriteConfirmed(),
+                            ftpAvailable
+                    );
+                }
+
+                // 17. 배송 Scheduler 실행 여부
+                if (schedulerConfig.shipmentEnabled()) {
+
+                    shipmentScheduler.start();
+
+                } else {
+
+                    log.info(
+                            "Shipment scheduler disabled."
+                    );
+                }
+
+                // 18. 최종 실행 상태
+                log.info(
+                        "Application runtime status. ReceiptScheduler: {}, ShipmentScheduler: {}",
+                        receiptScheduler.isRunning(),
+                        shipmentScheduler.isRunning()
+                );
+
+                log.info("EAI application is ready.");
+
+            } catch (IOException | RuntimeException e) {
+
+                // 시작 도중 오류가 발생하면
+                // 이미 생성된 실행 자원을 정리
+                shutdown(
+                        apiServer,
+                        receiptScheduler,
+                        shipmentScheduler
+                );
+
+                throw e;
+            }
 
         } catch (InterruptedException e) {
 
@@ -232,9 +302,116 @@ public class Main {
         } catch (IllegalArgumentException |
                  IllegalStateException e) {
 
-            log.error("Invalid application data or configuration.");
+            log.error(
+                    "Invalid application data or configuration."
+            );
 
             System.exit(1);
+        }
+    }
+
+    private static void checkDatabaseConnections(
+            ConnectionInfo connectionInfo
+    ) throws SQLException {
+
+        DatabaseConnectionChecker checker =
+                new DatabaseConnectionChecker();
+
+        long orderCount = checker.check(
+                connectionInfo.orderDatabase(),
+                connectionInfo.applicantKey()
+        );
+
+        long shipmentCount = checker.check(
+                connectionInfo.shipmentDatabase(),
+                connectionInfo.applicantKey()
+        );
+
+        log.info(
+                "Current order count: {}",
+                orderCount
+        );
+
+        log.info(
+                "Current shipment count: {}",
+                shipmentCount
+        );
+    }
+
+    private static boolean checkFtpConnection(
+            FtpClientFactory clientFactory
+    ) {
+
+        try {
+
+            FtpConnectionChecker checker =
+                    new FtpConnectionChecker(
+                            clientFactory
+                    );
+
+            checker.check();
+
+            return true;
+
+        } catch (IOException | RuntimeException e) {
+
+            log.warn(
+                    "FTP unavailable at startup. Type: {}",
+                    e.getClass().getSimpleName()
+            );
+
+            return false;
+        }
+    }
+
+    private static synchronized void shutdown(
+            OrderApiServer apiServer,
+            ReceiptScheduler receiptScheduler,
+            ShipmentScheduler shipmentScheduler
+    ) {
+
+        log.info("EAI application shutdown requested.");
+
+        closeSafely(apiServer, "REST API");
+
+        closeSafely(
+                receiptScheduler,
+                "Receipt scheduler"
+        );
+
+        closeSafely(
+                shipmentScheduler,
+                "Shipment scheduler"
+        );
+
+        log.info("EAI application shutdown steps completed.");
+    }
+
+    private static void closeSafely(
+            AutoCloseable resource,
+            String resourceName
+    ) {
+
+        if (resource == null) {
+            return;
+        }
+
+        try {
+
+            resource.close();
+
+            log.info(
+                    "Resource close returned. Name: {}",
+                    resourceName
+            );
+
+        } catch (Exception e) {
+
+            log.error(
+                    "Resource close failed. Name: {}, Type: {}",
+                    resourceName,
+                    e.getClass().getSimpleName()
+            );
         }
     }
 }
