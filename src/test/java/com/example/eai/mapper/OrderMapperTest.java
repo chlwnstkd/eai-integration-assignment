@@ -2,7 +2,9 @@ package com.example.eai.mapper;
 
 import com.example.eai.model.CustomerInfo;
 import com.example.eai.model.ItemInfo;
+import com.example.eai.model.MappingErrorCode;
 import com.example.eai.model.OrderData;
+import com.example.eai.model.OrderMappingResult;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -32,15 +34,16 @@ class OrderMapperTest {
     @Test
     void mapOrderSuccessfully() {
 
-        List<OrderData> orders =
+        OrderMappingResult result =
                 mapper.map(
                         List.of(customer),
                         List.of(item)
                 );
 
-        assertEquals(1, orders.size());
+        assertEquals(1, result.successCount());
+        assertEquals(0, result.failureCount());
 
-        OrderData order = orders.get(0);
+        OrderData order = result.orders().get(0);
 
         assertEquals("U001", order.userId());
         assertEquals("I001", order.itemId());
@@ -48,6 +51,8 @@ class OrderMapperTest {
         assertEquals("테스트 주소", order.address());
         assertEquals("노트북", order.itemName());
         assertEquals("10000", order.price());
+
+        assertFalse(result.hasErrors());
     }
 
     @Test
@@ -60,46 +65,101 @@ class OrderMapperTest {
                 "2000"
         );
 
-        List<OrderData> orders =
+        OrderMappingResult result =
                 mapper.map(
                         List.of(customer),
                         List.of(item, secondItem)
                 );
 
-        assertEquals(2, orders.size());
+        assertEquals(2, result.successCount());
+        assertEquals(0, result.failureCount());
 
         assertEquals(
                 "홍길동",
-                orders.get(0).name()
+                result.orders().get(0).name()
         );
 
         assertEquals(
                 "홍길동",
-                orders.get(1).name()
-        );
-
-        assertEquals(
-                "I002",
-                orders.get(1).itemId()
+                result.orders().get(1).name()
         );
     }
 
     @Test
-    void rejectMissingCustomer() {
+    void recordMissingCustomerError() {
 
         ItemInfo unknownItem = new ItemInfo(
                 "U999",
-                "I001",
-                "노트북",
-                "10000"
+                "I002",
+                "키보드",
+                "5000"
         );
 
-        assertThrows(
-                IllegalArgumentException.class,
-                () -> mapper.map(
+        OrderMappingResult result =
+                mapper.map(
                         List.of(customer),
                         List.of(unknownItem)
-                )
+                );
+
+        assertEquals(0, result.successCount());
+        assertEquals(1, result.failureCount());
+        assertTrue(result.hasErrors());
+
+        assertEquals(
+                MappingErrorCode.CUSTOMER_NOT_FOUND,
+                result.errors().get(0).errorCode()
+        );
+
+        assertEquals(
+                unknownItem,
+                result.errors().get(0).item()
+        );
+
+        assertEquals(
+                1,
+                result.errors().get(0).itemNumber()
+        );
+    }
+
+    @Test
+    void continueMappingAfterMissingCustomer() {
+
+        ItemInfo unknownItem = new ItemInfo(
+                "U999",
+                "I002",
+                "키보드",
+                "5000"
+        );
+
+        ItemInfo secondValidItem = new ItemInfo(
+                "U001",
+                "I003",
+                "마우스",
+                "2000"
+        );
+
+        OrderMappingResult result =
+                mapper.map(
+                        List.of(customer),
+                        List.of(
+                                item,
+                                unknownItem,
+                                secondValidItem
+                        )
+                );
+
+        assertEquals(2, result.successCount());
+        assertEquals(1, result.failureCount());
+        assertEquals(3, result.totalCount());
+
+        assertEquals(
+                2,
+                result.errors().get(0).itemNumber()
+        );
+
+        assertEquals(
+                "I003",
+                result.orders().get(1).itemId()
         );
     }
 
@@ -143,6 +203,26 @@ class OrderMapperTest {
                         List.of(customer),
                         List.of()
                 )
+        );
+    }
+
+    @Test
+    void returnUnmodifiableResultLists() {
+
+        OrderMappingResult result =
+                mapper.map(
+                        List.of(customer),
+                        List.of(item)
+                );
+
+        assertThrows(
+                UnsupportedOperationException.class,
+                () -> result.orders().clear()
+        );
+
+        assertThrows(
+                UnsupportedOperationException.class,
+                () -> result.errors().clear()
         );
     }
 }

@@ -8,6 +8,8 @@ import com.example.eai.model.ConnectionInfo;
 import com.example.eai.model.CustomerInfo;
 import com.example.eai.model.ItemInfo;
 import com.example.eai.model.OrderData;
+import com.example.eai.model.OrderMappingError;
+import com.example.eai.model.OrderMappingResult;
 import com.example.eai.parser.OrderXmlParser;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -89,20 +91,56 @@ public class Main {
             OrderMapper orderMapper =
                     new OrderMapper();
 
-            List<OrderData> orders =
+            OrderMappingResult mappingResult =
                     orderMapper.map(customers, items);
 
-            log.info("Mapped order count: {}",
-                    orders.size());
+            List<OrderData> orders =
+                    mappingResult.orders();
 
-            // 6. 매핑 결과 검증
-            if (orders.size() != items.size()) {
+            List<OrderMappingError> errors =
+                    mappingResult.errors();
+
+// 6. 매핑 결과 출력
+            log.info("Total item count: {}",
+                    mappingResult.totalCount());
+
+            log.info("Mapped order count: {}",
+                    mappingResult.successCount());
+
+            log.info("Mapping failure count: {}",
+                    mappingResult.failureCount());
+
+// 7. 오류 상세 정보 출력
+            for (OrderMappingError error : errors) {
+
+                log.warn(
+                        "Order mapping rejected. ItemNumber: {}, ErrorCode: {}",
+                        error.itemNumber(),
+                        error.errorCode()
+                );
+            }
+
+// 8. 전체 처리 건수 검증
+            if (mappingResult.totalCount() != items.size()) {
+
                 throw new IllegalStateException(
                         "Order mapping count mismatch."
                 );
             }
 
-            log.info("Order data mapping completed.");
+            if (orders.isEmpty()) {
+
+                log.warn("No valid orders available.");
+            }
+
+            if (mappingResult.hasErrors()) {
+
+                log.warn("Order data mapping completed with errors.");
+
+            } else {
+
+                log.info("Order data mapping completed successfully.");
+            }
 
             // TODO: REST API server
             // TODO: Order ID generation

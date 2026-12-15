@@ -2,7 +2,10 @@ package com.example.eai.mapper;
 
 import com.example.eai.model.CustomerInfo;
 import com.example.eai.model.ItemInfo;
+import com.example.eai.model.MappingErrorCode;
 import com.example.eai.model.OrderData;
+import com.example.eai.model.OrderMappingError;
+import com.example.eai.model.OrderMappingResult;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -11,7 +14,7 @@ import java.util.Map;
 
 public class OrderMapper {
 
-    public List<OrderData> map(
+    public OrderMappingResult map(
             List<CustomerInfo> customers,
             List<ItemInfo> items
     ) {
@@ -31,7 +34,7 @@ public class OrderMapper {
         Map<String, CustomerInfo> customerMap =
                 new HashMap<>();
 
-        // 1. 고객 정보를 USER_ID 기준으로 저장
+        // 1. 고객 정보 Map 생성
         for (CustomerInfo customer : customers) {
 
             CustomerInfo previous =
@@ -47,22 +50,37 @@ public class OrderMapper {
             }
         }
 
-        List<OrderData> orders =
+        // 2. 정상 주문 및 오류 목록 생성
+        List<OrderData> orders = new ArrayList<>();
+
+        List<OrderMappingError> errors =
                 new ArrayList<>();
 
-        // 2. 상품 정보와 고객 정보 결합
-        for (ItemInfo item : items) {
+        // 3. 전체 상품 데이터 매핑
+        for (int i = 0; i < items.size(); i++) {
+
+            ItemInfo item = items.get(i);
 
             CustomerInfo customer =
                     customerMap.get(item.userId());
 
+            // 4. 고객 정보가 없는 상품 처리
             if (customer == null) {
-                throw new IllegalArgumentException(
-                        "Customer not found for item."
-                );
+
+                OrderMappingError error =
+                        new OrderMappingError(
+                                i + 1,
+                                item,
+                                MappingErrorCode.CUSTOMER_NOT_FOUND,
+                                "Customer not found for item."
+                        );
+
+                errors.add(error);
+
+                continue;
             }
 
-            // 3. 결합된 주문 객체 생성
+            // 5. 정상 주문 객체 생성
             OrderData order = new OrderData(
                     item.userId(),
                     item.itemId(),
@@ -75,6 +93,10 @@ public class OrderMapper {
             orders.add(order);
         }
 
-        return List.copyOf(orders);
+        // 6. 전체 매핑 결과 반환
+        return new OrderMappingResult(
+                orders,
+                errors
+        );
     }
 }
